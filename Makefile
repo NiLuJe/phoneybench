@@ -31,13 +31,17 @@ requirements:
 	git submodule update --init --recursive
 
 	# Setup Python env
-	uv sync
+	uv sync --python=$(PYTHON_VERSION) --compile-bytecode
 
 	# Download models
 	hf download anyspeech/zipa-small-crctc-500k
 	hf download anyspeech/zipa-small-crctc-ns-700k
 	hf download anyspeech/zipa-large-crctc-500k
 	hf download anyspeech/zipa-large-crctc-ns-800k
+
+.PHONY: update-deps
+update-deps:
+	uv sync --python=$(PYTHON_VERSION) -U --compile-bytecode
 
 
 ## Delete all compiled Python files
