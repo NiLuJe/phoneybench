@@ -1,0 +1,155 @@
+[project]
+name = "phoneybench"
+version = "0.1.0"
+description = "A quick'n dirty eval apparatus for zipa"
+authors = [
+  {name = "NiLuJe", email = "ninuje@gmail.com"}
+]
+maintainers = [
+  {name = "NiLuJe", email = "ninuje@gmail.com"}
+]
+license = { file = "LICENSE" }
+readme = "README.md"
+classifiers = [
+    "Programming Language :: Python :: 3",
+]
+requires-python = ">=3.14"
+dependencies = [
+    "accelerate",
+    "awscli>=1.45.19",
+    "black",
+    "datasets",
+    "dill",
+    "easydict",
+    "evaluate",
+    "flake8",
+    "h5py",
+    "huggingface-hub",
+    "hydra-core",
+    "icefall",
+    "ipatok",
+    "isort",
+    "k2 ; sys_platform == 'linux'",
+    "kaldi-decoder",
+    "kaldi-native-fbank",
+    "kaldialign",
+    "kaldifst>1.7.0",
+    "kaldilm",
+    "lhotse>=1.33.0",
+    "librosa",
+    "loguru>=0.7.3",
+    "ninja",
+    "num2words",
+    "numpy",  # NOTE: Might need to match the latest numba constraints in case dependency resoluton goes wonky...
+    "onnx>=1.15.0",
+    "onnxconverter-common",
+    "onnxoptimizer",
+    "onnxruntime>=1.16.3",
+    "onnxruntime-gpu>=1.25.1",
+    "onnxsim",
+    "orjson>=3.11.8",
+    "packaging",
+    "panphon",
+    "pillow",
+    "poetry",
+    "polars>=1.40.1",
+    "protobuf",
+    "pycantonese==3.4.0",
+    "pypinyin==0.50.0",
+    "python-dotenv>=1.2.2",
+    "pyyaml",
+    "regex>=2026.4.4",
+    "rich>=15.0.0",
+    "ruff>=0.17.6",
+    "scikit-learn",
+    "scipy",
+    "seaborn",
+    "sentencepiece>=0.1.96",
+    "soundfile",
+    "tensorboard",
+    "torch>=2.11.0",
+    "torchaudio>=2.11.0",
+    "torchcodec>=0.11.1",
+    "torchvision>=0.26.0",
+    "tqdm",
+    "transformers",
+    "typeguard",
+    "typer>=0.25.0",
+    "wandb",
+    "whipa",
+    "zipa",
+]
+
+[build-system]
+requires = ["setuptools >= 77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+exclude = ["references"]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cu126", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+torchcodec = [
+  { index = "pytorch-cu126", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+torchaudio = [
+  { index = "pytorch-cu126", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+torchvision = [
+  { index = "pytorch-cu126", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+triton = [
+  { index = "pytorch-cu126", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+# NOTE: CPU-only build at:
+# https://huggingface.co/csukuangfj2/k2/resolve/main/cpu/1.24.4.dev20260625/linux-x64/k2-1.24.4.dev20260710%2Bcpu.torch2.13.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+# NOTE: ROCm 7.2 build at:
+# https://huggingface.co/csukuangfj2/k2/resolve/main/linux-x64-rocm/1.24.4.dev20260626/k2-1.24.4.dev20260710%2Brocm7.2.torch2.13.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+# Unfortunately, we don't really have an environment marker available to discriminate CUDA from ROCm platforms...
+# c.f., https://peps.python.org/pep-0508/#environment-markers
+k2 = { url = "https://huggingface.co/csukuangfj2/k2/resolve/main/ubuntu-cuda/1.24.4.dev20260625/k2-1.24.4.dev20260710%2Bcuda12.6.torch2.13.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl" }
+icefall = { workspace = true }
+zipa = { workspace = true }
+whipa = { workspace = true }
+
+# Debian 12 ;'(
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+# NOTE: torchcodec < 2.12 depends on nvidia-npp without the actual dependency baked in,
+#       and, worse, without the library preload either...
+#       As we don't really care about GPU support (it's for video),
+#       keep this around in case we need it again down the line..
+#       c.f., https://github.com/meta-pytorch/torchcodec/issues/1309
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.workspace]
+members = [
+    "third-party/icefall",
+    "third-party/zipa",
+    "third-party/whipa",
+]
+
+[tool.ruff]
+line-length = 122
+src = ["phoneybench"]
+include = ["pyproject.toml", "phoneybench/**/*.py"]
+extend-exclude = ["third-party/**/*"]
+
+[tool.ruff.lint]
+extend-select = ["E4", "E7", "E9", "F", "I"]
+extend-ignore = ["E402"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["phoneybench"]
+force-sort-within-sections = true
+
+[tool.ruff.format]
+indent-style = "tab"

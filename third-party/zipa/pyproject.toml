@@ -1,0 +1,26 @@
+[project]
+name = "zipa"
+version = "1.0"
+requires-python = ">=3.8.0"
+description = "A family of efficient speech models for multilingual phone recognition."
+authors = [
+	{ name = "The ZIPA authors" },
+]
+license = "MIT"
+classifiers = [
+	"Programming Language :: Python :: 3.8",
+	"Intended Audience :: Science/Research",
+	"Operating System :: POSIX :: Linux",
+]
+dependencies = [
+	"torch",
+	"torchaudio",
+	"k2",
+	"icefall",
+	"onnx",
+	"onnxruntime",
+	"onnxconverter-common",
+	"huggingface_hub",
+	"sentencepiece",
+	"lhotse",
+]

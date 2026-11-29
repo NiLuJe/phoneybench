@@ -1,0 +1,594 @@
+diff --git a/code/deploy.py b/code/deploy.py
+index 3941497..d3cccb6 100644
+--- a/code/deploy.py
++++ b/code/deploy.py
+@@ -5,7 +5,7 @@ import json
+ from transformers import WhisperForConditionalGeneration, WhisperTokenizer, WhisperProcessor
+ from peft import PeftModel
+ 
+-from scripts.metrics import retokenize_ipa
++from whipa.code.scripts.metrics import retokenize_ipa
+ 
+ 
+ class WHIPA:
+@@ -41,7 +41,7 @@ class WHIPA:
+     def get_tokenizer(self):
+         if self.lora:
+             tokenizer = WhisperTokenizer.from_pretrained(self.base_model_name, task="transcribe")
+-            # add special IPA token to tokenizer 
++            # add special IPA token to tokenizer
+             tokenizer.add_special_tokens(
+                 {"additional_special_tokens": ["<|ip|>"] + tokenizer.all_special_tokens})
+         else:
+@@ -86,7 +86,7 @@ class WHIPA:
+                 if verbose: print(f"Predcition: '{out}'\nWarning: {len(retokenize_ipa(out))} phones predicted (max: {rate_limit}); starting fallback")
+                 # 1: beam backoff
+                 backoff_bank = (fallback_beams if fallback_beams
+-                                    else ([x for x in (1,3,5,7) if x>n_beams] 
++                                    else ([x for x in (1,3,5,7) if x>n_beams]
+                                           + [x for x in (1,3,5,7) if x<n_beams]))
+                 backoff = backoff_bank.copy()
+ 
+diff --git a/code/eval.py b/code/eval.py
+index db523b6..dbf664b 100644
+--- a/code/eval.py
++++ b/code/eval.py
+@@ -11,9 +11,9 @@ from datasets import Dataset, IterableDataset, Audio
+ from transformers import Wav2Vec2ForCTC
+ from tqdm import tqdm
+ 
+-from scripts.loader import load_ft_data, load_whisper_res, load_multipa_res, read_sanna
+-from scripts.whipa_utils import parse_langs, prep_dataset, conjoin_ds
+-from scripts.metrics import STIPA_METRICS, retokenize_ipa
++from whipa.code.scripts.loader import load_ft_data, load_whisper_res, load_multipa_res, read_sanna
++from whipa.code.scripts.whipa_utils import parse_langs, prep_dataset, conjoin_ds
++from whipa.code.scripts.metrics import STIPA_METRICS, retokenize_ipa
+ 
+ 
+ parser = argparse.ArgumentParser(description="Specify config or languages, options per data source")
+@@ -38,19 +38,19 @@ parser.add_argument("-td", "--to_disk", action="store_true",
+ parser.add_argument("-maxs", "--max_seconds", type=int, default=6,
+                     help="Specify maximum length of audio clips to use,")  # TBD enable for all corpora? only included to be comaprable with MultIPA
+ parser.add_argument("-np", "--num_proc", type=int, default=1,
+-                    help="Specify number of workers") 
++                    help="Specify number of workers")
+ parser.add_argument("-norm", "--norm_str", action="store_false",
+-                    help="Specify whether to normalise predicted characters or not (to comply with MultIPA)")  
++                    help="Specify whether to normalise predicted characters or not (to comply with MultIPA)")
+ parser.add_argument("-sa", "--save_as", type=str, default=False,
+-                    help="Specify how to save results") 
++                    help="Specify how to save results")
+ parser.add_argument("-sv", "--save", action="store_true",
+-                    help="Specify whether to save results") 
++                    help="Specify whether to save results")
+ parser.add_argument("-micro", "--incl_micro", action="store_false",
+-                    help="Specify whether to include per-prediction results") 
++                    help="Specify whether to include per-prediction results")
+ parser.add_argument("-dn", "--device_nr", default=('cuda:0' if torch.cuda.is_available() else 'cpu'),
+-                    help="Specify cuda device") 
++                    help="Specify cuda device")
+ parser.add_argument("-peft", "--peft", action="store_true",
+-                    help="Specify whether model to be loaded is PEFT LoRA") 
++                    help="Specify whether model to be loaded is PEFT LoRA")
+ parser.add_argument("-zt", "--zero_shot", action="store_true",
+                     help="Specify whether to use zero-shot evaluation")
+ parser.add_argument("-how", "--how", type=str, default="fallback",
+@@ -107,7 +107,7 @@ def whipa_predict(model, tokenizer, arr, rate_limit, og_beams, how, fallback):
+         if (len(retokenize_ipa(out))) > rate_limit:
+             out = tokenizer.decode(model.generate(arr, num_beams=og_beams)[0])[:rate_limit]
+ 
+-    return out 
++    return out
+ 
+ 
+ def get_preds(model, data: Dataset|IterableDataset, tokenizer,
+@@ -130,7 +130,7 @@ def get_preds(model, data: Dataset|IterableDataset, tokenizer,
+                 model.generation_config.language = "<|{}|>".format(
+                     {"cnh": "bo", "hsb": "pl", "lg": "sw", "tt": "tr"}[lg])
+             # set max phone/sec rate
+-            max_rate = (lg_rates[lg] if lg in lg_rates else 20.0)  
++            max_rate = (lg_rates[lg] if lg in lg_rates else 20.0)
+             rate_limit = round((len(batch['audio']['array'])/16_000)*max_rate)
+ 
+             out = whipa_predict(model, tokenizer, arr, rate_limit, og_beams, how, fallback)
+@@ -191,16 +191,16 @@ def get_metrics(data, eval_metrics: STIPA_METRICS=False, normalize=False,
+     return results
+ 
+ namemap = {
+-    "whipa-base-cv": 
++    "whipa-base-cv":
+         {"ckpt": "whipa-base-cv/checkpoint-440",
+          "fname": "whipa-base-cv-4.txt"},
+-    "lowhipa-base-cv": 
++    "lowhipa-base-cv":
+         {"ckpt": "lowhipa-base-cv/checkpoint-440",
+          "fname": "lowhipa-base-cv-4.txt"},
+-    "whipa-large-cv": 
++    "whipa-large-cv":
+         {"ckpt": "whipa-large-cv/checkpoint-660",
+          "fname": "whipa-large-cv-6.txt"},
+-    "lowhipa-large-cv": 
++    "lowhipa-large-cv":
+         {"ckpt": "lowhipa-large-cv/checkpoint-880",
+          "fname": "lowhipa-large-cv-8.txt"},
+ 
+@@ -274,7 +274,7 @@ if __name__=="__main__":
+                          is_whipa=(True if not CHECKPOINT.startswith("openai") else False),
+                          peft=PEFT,
+                          zero_shot=ZERO_SHOT
+-                         ) 
++                         )
+         if CHECKPOINT!="multipa" else load_multipa_res())
+ 
+     model = model.eval().to(DEVICE)
+@@ -286,7 +286,7 @@ if __name__=="__main__":
+             lgs = parse_langs(LANGS[i], corp)[corp]
+             dsplit = ("dev" if args.dev else (
+                 "test" if corp in ["multipa", "tusom", "asc", "thchs"] else  None))
+-            datasets.append(load_ft_data(corp, dsplit=dsplit, 
++            datasets.append(load_ft_data(corp, dsplit=dsplit,
+                                          lgs=lgs, limit=LIMIT, stream=STREAMING,
+                                          max_seconds=MAX_SECONDS, to_disk=TO_DISK,
+                                          num_proc=NUM_PROC))
+diff --git a/code/fine_tune.py b/code/fine_tune.py
+index 647ed99..8c7438c 100644
+--- a/code/fine_tune.py
++++ b/code/fine_tune.py
+@@ -20,9 +20,9 @@ from datasets import Dataset
+ from transformers import TrainerCallback, TrainingArguments, TrainerState, TrainerControl
+ from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR
+ 
+-from scripts.loader import load_ft_data, load_whisper_res
+-from scripts.whipa_utils import parse_langs, prep_dataset, get_dirname, conjoin_ds
+-from eval import calc_metrics
++from whipa.code.scripts.loader import load_ft_data, load_whisper_res
++from whipa.code.scripts.whipa_utils import parse_langs, prep_dataset, get_dirname, conjoin_ds
++from whipa.code.eval import calc_metrics
+ 
+ 
+ def fetch(argname: str, gpu_default, cpu_default):
+@@ -191,7 +191,7 @@ if __name__=="__main__":
+         PEFT = args.peft
+ 
+         corpora = (args.corpora if type(args.corpora)==list
+-                   else ([args.corpora,] if not " " in args.corpora 
++                   else ([args.corpora,] if not " " in args.corpora
+                          else args.corpora.split()))
+         lgs = parse_langs(args.languages, corpora)
+ 
+@@ -201,7 +201,7 @@ if __name__=="__main__":
+             for i, corp in enumerate(corpora):
+                 skip_n = sum([len(lgs[corpora[j-1]]) for j in range(i)]) if i else 0
+                 sh["corpora"][corp] = {
+-                    "languages": lgs[corp], 
++                    "languages": lgs[corp],
+                     "limit": (args.train_samples[skip_n:skip_n+len(lgs[corp])] if split=="train"
+                               else args.test_samples[skip_n:skip_n+len(lgs[corp])])}
+ 
+diff --git a/code/scripts/g2p_multipa.py b/code/scripts/g2p_multipa.py
+index 057f34a..4433fcc 100644
+--- a/code/scripts/g2p_multipa.py
++++ b/code/scripts/g2p_multipa.py
+@@ -1,6 +1,6 @@
+ import os
+ from datasets import load_dataset
+-from whipa_utils import parse_langs, transliterate
++from whipa.code.scripts.whipa_utils import parse_langs, transliterate
+ 
+ def gen_from_iterable_dataset(iterable_ds):
+     # suggested by https://stackoverflow.com/questions/76227219/can-i-convert-an-iterabledataset-to-dataset
+@@ -29,4 +29,4 @@ if __name__=="__main__":
+             os.mkdir("../../data/multipa/ipa/")
+ 
+         with open("../../data/multipa/ipa/cv_{}_ipa.txt".format(lg), "w") as f:
+-            f.write(str(g2p))
+\ No newline at end of file
++            f.write(str(g2p))
+diff --git a/code/scripts/loader.py b/code/scripts/loader.py
+index 04fd4e6..f884b41 100644
+--- a/code/scripts/loader.py
++++ b/code/scripts/loader.py
+@@ -11,7 +11,7 @@ from transformers import Wav2Vec2ForCTC, Wav2Vec2Processor, Wav2Vec2FeatureExtra
+ from functools import partial
+ from peft import prepare_model_for_kbit_training, LoraConfig, LoraConfig, get_peft_model, PeftModel
+ 
+-from scripts.whipa_utils import parse_langs, get_mapping, transliterate
++from whipa.code.scripts.whipa_utils import parse_langs, get_mapping, transliterate
+ 
+ def lookup_g2p(sample, g2p_file, dsplit=None):
+     with open(g2p_file, "r") as f:
+@@ -46,7 +46,7 @@ def load_whisper_res(modelname, get_tokenizer=False, get_processor=False,
+ 
+     tokenizer = WhisperTokenizer.from_pretrained(basename, task="transcribe")
+ 
+-    print("Loading {} model {} ({})...".format(("new" if not is_whipa else "fine-tuned"), 
++    print("Loading {} model {} ({})...".format(("new" if not is_whipa else "fine-tuned"),
+                 modelname, ("full size" if not peft else "in 8bit for PEFT")))
+ 
+     if peft: # and torch.cuda.is_available():
+@@ -68,7 +68,7 @@ def load_whisper_res(modelname, get_tokenizer=False, get_processor=False,
+                                      lora_dropout=0.05, bias="none")
+ 
+             model = get_peft_model(model, lora_config)
+-            model.enable_input_require_grads() 
++            model.enable_input_require_grads()
+ 
+         else:
+             # Load pre-trained PEFT model
+@@ -86,7 +86,7 @@ def load_whisper_res(modelname, get_tokenizer=False, get_processor=False,
+             if trainable:
+                 # prep for training if contd training from peft ckpt
+                 basemodel = prepare_model_for_kbit_training(basemodel)
+-                basemodel.enable_input_require_grads() 
++                basemodel.enable_input_require_grads()
+             # add fine-tuned lora config to base model
+             model = PeftModel.from_pretrained(basemodel, modelname, is_trainable=trainable)  # modelname should be a PEFT checkpoint
+ 
+@@ -144,7 +144,7 @@ def load_multipa_res():
+                                 pad_token_id=processor.tokenizer.pad_token_id,
+                                 vocab_size=(processor.tokenizer.vocab_size),
+                                 ).eval()
+-    
++
+     return multipa, tokenizer, processor
+ 
+ 
+@@ -256,7 +256,7 @@ def read_thchs_files(dsplit: list,
+     if not os.path.isdir(grid_dir):
+         raise FileNotFoundError("Directory for phonetics transcripts not found at '../data/data_thchs30/grids-sdp/'"
+                                 "Download grids-sdp from https://zenodo.org/records/7528596 and place them into data/data_thchs30 or pass correct path to grid_dir")
+-    # phonetic transcription grids have new filenames & cannot be linked to 
++    # phonetic transcription grids have new filenames & cannot be linked to
+     # the train/dev/test splits as such. However, using the speech-dataset-parser
+     # for thchs with the sdp-grids creates one such file.
+     mapping = get_mapping(mapping_path)
+@@ -364,7 +364,7 @@ def load_ft_data(source: str, dsplit: str = None, lgs: str|list = "all", dirpath
+                         with open(os.path.join(root, fname), "r") as f:
+                             metadata = ast.literal_eval(f.read().split("STATS = ")[1])
+ 
+-        # Cast data cutoff to int or get max size of language's cv split from metadata 
++        # Cast data cutoff to int or get max size of language's cv split from metadata
+         # if 0 was passed as partial max value, if no metadata: irrationally large n instead.
+         if limit:
+             limit = [val if val!=0
+@@ -382,7 +382,7 @@ def load_ft_data(source: str, dsplit: str = None, lgs: str|list = "all", dirpath
+         if not "all" in lgs:
+             data = (data.filter(lambda lg: lg in lgs, num_proc=num_proc, input_columns="lang") if type(data)==Dataset
+                     else data.filter(lambda lg: lg in lgs, input_columns="lang"))
+-        # create data splits 
++        # create data splits
+         if dsplit:
+             # default: 0.8, 0.1, 0.1
+             data = data.class_encode_column("lang")
+@@ -398,14 +398,14 @@ def load_ft_data(source: str, dsplit: str = None, lgs: str|list = "all", dirpath
+             limit = [int(limit[0]) if int(limit[0])!=0 else (len(data) if type(data)==Dataset else 999_999),]
+             data = data.take(limit[0])
+         # add locale and ipa columns for consistency
+-        data = data.add_column("locale", (data["lang"] if not dsplit else 
++        data = data.add_column("locale", (data["lang"] if not dsplit else
+                         [data.features["lang"].int2str(i) for i in data["lang"]]))
+-        data = data.rename_column("word", "ipa") 
++        data = data.rename_column("word", "ipa")
+         data = data.remove_columns(["file", "phn", "lang"])
+ 
+     elif source=="asc":
+         # Arabic Speech Corpus only has train/test splits, consists of medium
+-        # length utterance (multi word/sentence) & has orthographic and 
++        # length utterance (multi word/sentence) & has orthographic and
+         # phonetic Buckwalter transcriptions.
+         if not dirpath: dirpath = "../data/arabic-speech-corpus/"
+         dirpath = (dirpath if dsplit in ["train", "dev"]
+@@ -436,7 +436,7 @@ def load_ft_data(source: str, dsplit: str = None, lgs: str|list = "all", dirpath
+             features = data_raw.features.copy()
+             features["ipa"] = Value(dtype="string", id=None)
+         # get phonetic transcriptions from grids-sdp textgrid files
+-        data = (data_raw.to_iterable_dataset().map(transliterate, features=features) 
++        data = (data_raw.to_iterable_dataset().map(transliterate, features=features)
+                 if stream else data_raw.map(transliterate, num_proc=num_proc))
+         data = data.remove_columns(["sentence"])
+ 
+@@ -455,7 +455,7 @@ def load_ft_data(source: str, dsplit: str = None, lgs: str|list = "all", dirpath
+     if type(data)==Dataset: data_stats = [len(data), ]
+ 
+     # Transform to IterableDS if specified
+-    if type(data)==Dataset and not to_disk: 
++    if type(data)==Dataset and not to_disk:
+         if not data_stats: data_stats = [limit,] if (limit and limit<len(data)) else [len(data),]
+         data = data.to_iterable_dataset()
+ 
+diff --git a/code/scripts/metrics.py b/code/scripts/metrics.py
+index 2cfe131..6304558 100644
+--- a/code/scripts/metrics.py
++++ b/code/scripts/metrics.py
+@@ -1,12 +1,14 @@
+-import os 
+-import pandas as pd
+-
+-import panphon
+-import panphon.distance
+-dist = panphon.distance.Distance()
++from functools import lru_cache
++import os
++import unicodedata
++from yaml import safe_load
+ 
+ import numpy as np
+-from yaml import safe_load
++import pandas as pd
++import panphon
++import panphon.distance
++
++dist = panphon.distance.Distance()
+ 
+ ## used for multipa comparison
+ # import sys
+@@ -31,13 +33,14 @@ for dia in diacritics:
+     sml.add(dia)
+ for i in range(741, 746): #! chao tone letters
+     sml.add(chr(i))
+-    
++
+ sml.add(chr(0x207f)) #! nasalised ^n diacritic
+-sml.add(chr(0x325))  #! devoicing . combine below 
++sml.add(chr(0x325))  #! devoicing . combine below
+ sml.add(chr(0x2e4))  #! pharyngeal fricative diacritic
+ sml.add("ʰ")
+ 
+-def retokenize_ipa(sent: str):
++@lru_cache(maxsize=2048)
++def retokenize_ipa(sent: str) -> list[str]:
+     #! modified
+     tie_flag = False
+     modified = []
+@@ -72,7 +75,7 @@ def w2feats(w):
+     # 24 features.
+     if not any([ord(c) in range(741, 746) for c in w]) and dist.fm.validate_word(w, normalize=True):
+         # all segments knwon to panphone
+-        word_ft_vec = dist.fm.word_to_vector_list(w, normalize=True,  numeric=True)
++        word_ft_vec = dist.fm.word_to_vector_list(w, normalize=True, numeric=True)
+     else:
+         # iter through tokenised phones
+         word_ft_vec = list()
+@@ -99,11 +102,11 @@ def w2feats(w):
+                             # no effect on phonetic features acc. to panphon
+                             "͡",  # tie flag
+                             "̲",  # retracted
+-                            '̜',  # less round 
++                            '̜',  # less round
+                             '̚',  # unreleased stop
+                             "̆",  # extra short
+                             "˘", # extra short/non-combine
+-                            "̞",  # 
++                            "̞",  #
+                             "̈",  # centralised
+                             "'゚",
+                             # unclear;
+@@ -140,6 +143,7 @@ def w2feats(w):
+                     elif p not in unk:
+                         # unknown to panphon and no heurtistics defined
+                         unk.add(p)
++                        # NOTE: Exepct to see this one crop up from time to time in your logs ;).
+                         print(unk)
+                     else:
+                         pass
+@@ -161,6 +165,8 @@ class STIPA_METRICS():
+                  rm_supra: bool = False,
+                  rm_tones: bool = False):
+         self.norm_str = normalize_str
++        self.rm_supra = rm_supra
++        self.rm_tones = rm_tones
+         # panphon handles some of these internally, but enforce for safety
+         self.blacklist = ({"g": "ɡ"} if not self.norm_str  # deactivate string normalization for maximal comparability wiht MultIPA
+                           else {#rm whitespace/punctuation
+@@ -201,7 +207,7 @@ class STIPA_METRICS():
+                                 "õ": "õ",
+                                 "ă": "ă",
+                                 "ũ": "ũ",
+-                                "ç": "ç", 
++                                "ç": "ç",
+                                 "ς": "ç",
+                                 "φ": "ɸ",
+                                 "ĩ": "ĩ",
+@@ -212,7 +218,7 @@ class STIPA_METRICS():
+                                 "ḛ": "ḛ",
+                                 "ɚ": "ɘ˞",
+                                 "ç": "ç",
+-                                "ł": "l̴", 
++                                "ł": "l̴",
+                                 "ˁ": "ˤ",
+                                 # normalise tone representation
+                                 "̋": "˥",
+@@ -239,55 +245,73 @@ class STIPA_METRICS():
+                                 "̆":"",
+                                 "˘":""
+                                 })
+-        if rm_tones:
+-            self.blacklist.update({
+-                chr(i): "" for i in range (741, 746) #˥, ˦, ˧, ˨, ˩,
+-                })
++        # NOTE: This needs a second pass, because we normalize tones above
++        self.tones_blacklist = {
++            chr(i): "" for i in range (741, 746) #˥, ˦, ˧, ˨, ˩
++        }
++        # Also blacklist chao tone *numerals*, as that's what is used on EN Wiktionary,
++        # at least for Yue Chinese.
++        # c.f., https://en.wikipedia.org/wiki/Tone_letter
++        self.tones_blacklist.update({
++            cp: "" for cp in ["¹", "²", "³", "⁴", "⁵"]
++            })
+ 
++        # NOTE: there's already a dist object in module scope :?
+         self.dist = panphon.distance.Distance()
+         self.ft = panphon.FeatureTable()
+         self.feature_df = pd.DataFrame({char: seg.data for char, seg in self.ft.seg_dict.items()}).transpose()
+ 
+-
+-    def normalize(self, ipa):
++    @lru_cache(maxsize=2048)
++    def normalize(self, ipa: str) -> str:
+         if self.norm_str:
+             # normalise hard-replace characters
+-            import unicodedata
+             ipa = unicodedata.normalize('NFD', ipa).lower()
+-            return "".join([c.lower() if not c in self.blacklist else self.blacklist[c] for c in ipa])
++            # NOTE: We need to rejoin this, as the blacklist may replace a single tone diacritic by *two* tone codepoints...
++            ipa = "".join([self.blacklist.get(c, c) for c in ipa])
++            # NOTE: The blacklist pass above may have *added* tones, so this needs a distinct pass
++            if self.rm_tones:
++                codepoints = [self.tones_blacklist.get(c, c) for c in ipa]
++
++            return "".join(codepoints)
+         else:
+             return ipa
+ 
+     def compute_all(self, pred: str, gold: str, char_based=False) -> dict:
+         pred = self.normalize(pred)
+         gold = self.normalize(gold)
++        retok_pred = retokenize_ipa(pred)
++        retok_gold = retokenize_ipa(gold)
++
+         if char_based:
+-            self.lvnshtn = self.do_lvnshtn(pred, gold)
+-            self.cer = self.lvnshtn / len(gold)  # equals PER
+- 
++            lvnshtn = self.do_lvnshtn(pred, gold)
++            cer = lvnshtn / len(gold)  # equals PER
++        else:
++            lvnshtn = None
++            cer = None
++
+         # adapted from panphon.distance.Distance.phoneme_error_rate
+-        self.ped = self.do_ped(pred, gold)
++        ped = self.do_ped(pred, gold)
+         # adapted from panphon.distance.Distance.partial_hamming_feature_edit_distance
+         # phonetic feature edit distance
+-        self.pfed = self.do_pfed(pred, gold)
++        pfed = self.do_pfed(pred, gold)
++
++        results = {
++            "pred": "".join(retok_pred),
++            "gold": "".join(retok_gold),
++            "ped": ped,
++            "per": ped / len(retok_gold) * 100,
++            "per_norm": ped / max([len(retok_pred), len(retok_gold)]) * 100,
++            "pfed": pfed,
++            "pfer": pfed / len(retok_gold) * 100,
++            "pfer_norm": pfed / max([len(retok_pred), len(retok_gold)]) * 100,
++            # Implementation via fast_levenshtein_distance in PanPhon (eitdistance module)
++            # range 0 - max(len(pred), len(gold))
++            "lvnshtn": lvnshtn,
++            # build on lvnshtn, results equal to HuggingFace evaluate module but faster; cer (here): 0.00013s vs evaluate module 1.0434s
++            # (S+D+I) / (S+D+C) = (S+D+I) / N -> range 0-1 if pred<gold; else range 0 - len(pred)
++            "cer": cer,
++        }
+ 
+-        results= {"ped": self.ped,
+-                  "per": self.ped /len(retokenize_ipa(gold)) * 100,
+-                  "per_norm": self.ped/ max([len(retokenize_ipa(pred)),
+-                                             len(retokenize_ipa(gold))
+-                                             ]) * 100,
+-                  "pfed": self.pfed,
+-                  "pfer": self.pfed /len(retokenize_ipa(gold)) * 100,
+-                  "pfer_norm": self.pfed / max([len(retokenize_ipa(pred)),len(retokenize_ipa(gold))]) * 100,
+-                  }
+-        if char_based:
+-            results.update({# Implementation via fast_levenshtein_distance in PanPhon (eitdistance module)
+-                            # range 0 - max(len(pred), len(gold))
+-                            "lvnshtn": self.lvnshtn,
+-                            # build on lvnshtn, results equal to HuggingFace evaluate module but faster; cer (here): 0.00013s vs evaluate module 1.0434s
+-                            # (S+D+I) / (S+D+C) = (S+D+I) / N -> range 0-1 if pred<gold; else range 0 - len(pred)
+-                            "cer": self.cer,
+-                            })
+         return results
+ 
+ 
+diff --git a/code/scripts/whipa_utils.py b/code/scripts/whipa_utils.py
+index addd35e..b61277c 100644
+--- a/code/scripts/whipa_utils.py
++++ b/code/scripts/whipa_utils.py
+@@ -11,13 +11,13 @@ from transformers import WhisperProcessor, WhisperTokenizer
+ import textgrid
+ 
+ # Combined script from MultIPA G2P tool and romkan release (https://github.com/soimort/python-romkan/blob/master/src/romkan/common.py, 22.02.2025)
+-from scripts.japanese_to_ipa_romkan_merge import Japanese2IPA
++from whipa.code.scripts.japanese_to_ipa_romkan_merge import Japanese2IPA
+ 
+ #sys.path.insert(0, "../data/multipa") # multipa dir, https://github.com/ctaguchi/multipa
+-from scripts.ctaguchi_converter.maltese_to_ipa import Maltese2IPA
+-from scripts.ctaguchi_converter.finnish_to_ipa import Finnish2IPA
+-from scripts.ctaguchi_converter.greek_to_ipa import Greek2IPA
+-from scripts.ctaguchi_converter.tamil_to_ipa import Tamil2IPA
++from whipa.code.scripts.ctaguchi_converter.maltese_to_ipa import Maltese2IPA
++from whipa.code.scripts.ctaguchi_converter.finnish_to_ipa import Finnish2IPA
++from whipa.code.scripts.ctaguchi_converter.greek_to_ipa import Greek2IPA
++from whipa.code.scripts.ctaguchi_converter.tamil_to_ipa import Tamil2IPA
+ 
+ 
+ def parse_langs(lgs: str|list, corpora: list) -> dict[str: list|str]:
+@@ -29,7 +29,7 @@ def parse_langs(lgs: str|list, corpora: list) -> dict[str: list|str]:
+                "multipa": ["ja", "pl", "mt", "hu", "fi", "el", "ta"],
+                "thchs": "cmn",  # monolingual mandarin chinese
+                "tusom": "tus",  # monolingual tusom
+-               "voxangeles": ["abk", "ace", "ady", "aeb", "afn", "afr", "agx", "ajp", 
++               "voxangeles": ["abk", "ace", "ady", "aeb", "afn", "afr", "agx", "ajp",
+                                 "aka", "apc", "ape", "apw", "asm", "azb", "bam", "bem",
+                                 "ben", "bfd", "bfq", "bhk", "bin", "brv", "bsq", "bwr",
+                                 "cbv", "ces", "cha", "cji", "col", "cpn", "dag", "dan",
+@@ -50,7 +50,7 @@ def parse_langs(lgs: str|list, corpora: list) -> dict[str: list|str]:
+             use_lgs[corpora[i]].append(l)
+         elif l=="all":
+             use_lgs[corpora[i]] = all_lgs[corpora[i]]
+-        else: 
++        else:
+             raise ValueError("Unknown language {} for corpus {}. ".format(l, corpora[i])
+                             +"Verify that corpora and languages are passed in the same order"
+                             +" or choose one of known language keys (or 'all) for {}: {}".format(
+@@ -93,10 +93,10 @@ def transliterate(sample: dict):
+     #!     ipa = English2IPA.english_generate_ipa(sent)
+     elif lang == "ara":  #! added ara for Arabic Speech Corpus (Halabi 2016)
+         #! transliterate buckwalter phonetic transcript to IPA
+-        converter = Buckwalter2IPA()  #! 
++        converter = Buckwalter2IPA()  #!
+         ipa = converter.convert_buckwalter_to_ipa(sent)  #!
+     elif lang == "cmn":  #! added cmn for THCHS-30
+-        converter = THCHS2IPA()  #! 
++        converter = THCHS2IPA()  #!
+         ipa = converter.convert_thchs_to_ipa(sent)  #! sent is a TextGrid file path here
+     else:
+         raise Exception("Unknown locale (language) found")
+@@ -140,7 +140,7 @@ def prep_dataset(data: Dataset|IterableDataset, processor: WhisperProcessor,
+                  max_len: bool|int = False, num_proc: int = 8) ->  Dataset|IterableDataset:
+     # Prep audio data with Whisper tools, extracting input values & labels
+     print("Creating input values and labels...")
+-    data = (data.map(partial(prepare_dataset_ipa, processor=processor, tokenizer=tokenizer)) 
++    data = (data.map(partial(prepare_dataset_ipa, processor=processor, tokenizer=tokenizer))
+             if type(data)==IterableDataset
+             else data.map(partial(prepare_dataset_ipa, processor=processor,
+                                   tokenizer=tokenizer), num_proc=num_proc))
+@@ -172,7 +172,7 @@ def get_dirname(outdir):
+ 
+ class Buckwalter2IPA():
+     # Lookup table synthesised from:
+-    # (1) Halabi, N. (2016). (dissertation). Modern standard Arabic phonetics for speech synthesis. 
++    # (1) Halabi, N. (2016). (dissertation). Modern standard Arabic phonetics for speech synthesis.
+     # University of Southampton University of Southampton.; tables 4-7 on pp.46f. (=corpus source)
+     # lines marked with # deviate from (1), reason stated after
+     # (2) https://en.wikipedia.org/wiki/Buckwalter_transliteration
+@@ -186,7 +186,7 @@ class Buckwalter2IPA():
+         "b": "b", # assumed as B does not appear in corpus
+         "T": "tˤ",
+         "^": "θ",
+-        "j": "ʒ", # assumed, as J is listed twice 
++        "j": "ʒ", # assumed, as J is listed twice
+         "r": "r",
+         "z": "z",
+         "s": "s",
+@@ -273,7 +273,7 @@ def get_mapping(mapping_path, data_dir = "../data/data_thchs30/"):
+         # creates temporary folder with structure speaker > {.wav, .wav.trn}
+         # .trn are orthographic transcriptions, to be ignored
+         # Since we only need the file mapping and no redundant copies of data
+-        # onyl the filename mapping is kept & moved to grid_dir. tmp_dir is 
++        # onyl the filename mapping is kept & moved to grid_dir. tmp_dir is
+         # removed.
+         print("Processing thchs dir to get file id mapping for grids-sdp")
+ 

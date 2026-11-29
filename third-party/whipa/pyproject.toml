@@ -1,0 +1,26 @@
+[project]
+name = "whipa"
+version = "1.0"
+requires-python = ">=3.8.0"
+description = "Towards Language-Agnostic STIPA: Universal Phonetic Transcription to Support Language Documentation at Scale."
+authors = [
+	{ name = "The WhIPA authors" },
+]
+license = "MIT"
+classifiers = [
+	"Programming Language :: Python :: 3.8",
+	"Intended Audience :: Science/Research",
+	"Operating System :: POSIX :: Linux",
+]
+
+# NOTE: To keep the deptree sane, this is only for the metrics, which is the only thing we need right now.
+dependencies = [
+	"epitran",
+	"numpy",
+	"panphon",
+	"pandas",
+]
+
+[build-system]
+requires = ["setuptools >= 77.0.3"]
+build-backend = "setuptools.build_meta"

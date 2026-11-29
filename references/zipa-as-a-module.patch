@@ -1,0 +1,2361 @@
+diff --git a/README.md b/README.md
+index 13f2062..6083f5b 100644
+--- a/README.md
++++ b/README.md
+@@ -97,7 +97,7 @@ Here are some simple instructions:
+     - CRCTC Model
+     ```python
+     import torchaudio
+-    from zipa_ctc_inference import initialize_model
++    from zipa.zipa_ctc_inference import initialize_model
+     
+     # specify the path to model weights and tokenizers
+     model_path = "zipformer_weights/zipa_large_crctc_500000_avg10.pth"
+@@ -122,7 +122,7 @@ Here are some simple instructions:
+     - Transducer model
+     ```python
+     import torchaudio
+-    from zipa_transducer_inference import initialize_model
++    from zipa.zipa_transducer_inference import initialize_model
+     
+     model_path = "zipformer_weights/zipa_large_noncausal_500000_avg10.pth"
+     bpe_model_path = "ipa_simplified/unigram_127.model"
+@@ -216,4 +216,3 @@ python zipformer_crctc/train.py --world-size 2 --num-epochs 2 --start-epoch 1 --
+ --decoder-dim 1024 --joiner-dim 1024 --query-head-dim 64 --value-head-dim 48 --num-heads 6,6,6,8,6,6 \
+ --num-buckets 8 --num-workers 4 --unsup-cr-ctc-loss-scale 0.5 --use-unsup-cr-ctc True --remove-diacritics True
+ ```
+-
+diff --git a/inference/batch_inference.py b/inference/batch_inference.py
+index 1811ed2..3975429 100644
+--- a/inference/batch_inference.py
++++ b/inference/batch_inference.py
+@@ -10,12 +10,11 @@ import librosa
+ import argparse
+ from typing import List
+ 
+-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+-from utils import load_tokens, ctc_greedy_decode, transducer_greedy_decode, get_fbank_extractor
++from zipa.inference.utils import load_tokens, ctc_greedy_decode, transducer_greedy_decode, get_fbank_extractor
+ 
+ def load_audio_batch(files: List[str], target_sr=16000):
+     audio_list = []
+-    
++
+     for f in files:
+         audio, sr = sf.read(f)
+         if len(audio.shape) > 1:
+@@ -23,7 +22,7 @@ def load_audio_batch(files: List[str], target_sr=16000):
+         if sr != target_sr:
+             audio = librosa.resample(audio, orig_sr=sr, target_sr=target_sr)
+         audio_list.append(torch.from_numpy(audio).float())
+-        
++
+     return audio_list
+ 
+ def main():
+@@ -44,14 +43,14 @@ def main():
+         # Recursive search for wav/flac
+         for ext in ["**/*.wav", "**/*.flac", "**/*.mp3"]:
+              files.extend(glob.glob(os.path.join(args.input_path, ext), recursive=True))
+-    
++
+     if not files:
+         print(f"No audio files found in {args.input_path}")
+         sys.exit(0)
+-        
++
+     files.sort()
+     print(f"Found {len(files)} files.")
+-    
++
+     vocab = load_tokens(args.tokens)
+     extractor = get_fbank_extractor()
+ 
+@@ -64,20 +63,20 @@ def main():
+     elif args.model_type == "transducer":
+         base_path = args.model_path
+         enc_path, dec_path, join_path = None, None, None
+-        
++
+         if os.path.isdir(base_path):
+              search_term = args.suffix
+              for f in os.listdir(base_path):
+                 if f.startswith("encoder-") and f.endswith(search_term):
+                     if search_term == ".onnx" and (".fp16.onnx" in f or ".int8.onnx" in f):
+                         continue
+-                    
++
+                     suffix = f.replace("encoder-", "")
+                     enc_path = os.path.join(base_path, f)
+                     dec_path = os.path.join(base_path, f.replace("encoder-", "decoder-"))
+                     join_path = os.path.join(base_path, f.replace("encoder-", "joiner-"))
+                     break
+-                    
++
+         if enc_path and os.path.exists(enc_path):
+              sess_enc = ort.InferenceSession(enc_path)
+              sess_dec = ort.InferenceSession(dec_path)
+@@ -89,16 +88,16 @@ def main():
+     # Process in batches
+     total_files = len(files)
+     batch_size = args.batch_size
+-    
++
+     for i in range(0, total_files, batch_size):
+         batch_files = files[i : i + batch_size]
+         print(f"Processing batch {i // batch_size + 1}/{ (total_files + batch_size - 1) // batch_size } ({len(batch_files)} files)...")
+ 
+         audio_list = load_audio_batch(batch_files)
+-        
++
+         # Extract features (lhotse handles padding)
+         features_list = extractor.extract_batch(audio_list, sampling_rate=16000)
+-        
++
+         feat_lens = None
+         features_padded = None
+ 
+@@ -111,44 +110,44 @@ def main():
+             # Already a tensor
+             features_padded = features_list
+             feat_lens = np.array([features_padded.shape[1]] * len(audio_list), dtype=np.int64)
+-            
++
+         # The model has a subsampling factor of 4 (Transducer) or 2 (CTC).
+-        
++
+         if args.model_type == "ctc":
+             inputs = {
+-                "x": features_padded.numpy(), 
++                "x": features_padded.numpy(),
+                 "x_lens": feat_lens
+             }
+             outputs = session_ctc.run(None, inputs)
+             log_probs = outputs[0] # (B, T_sub, V)
+-            
++
+             # Subsample lengths (CTC approx 2x)
+-            decoded_lens = feat_lens // 2  
+-            
++            decoded_lens = feat_lens // 2
++
+             # To be safe, clamp to actual output size.
+             seq_len = log_probs.shape[1]
+             decoded_lens = np.clip(decoded_lens, 0, seq_len)
+-            
++
+             results = ctc_greedy_decode(log_probs, vocab, lengths=decoded_lens)
+-            
++
+             for f, r in zip(batch_files, results):
+                 print(f"File: {f}")
+                 print(f"Pred: {' '.join(r)}")
+                 print("-" * 20)
+-                
++
+         elif args.model_type == "transducer":
+              enc_out = sess_enc.run(None, {
+-                 "x": features_padded.numpy(), 
++                 "x": features_padded.numpy(),
+                  "x_lens": feat_lens
+              })[0] # (B, T, D)
+-             
++
+              # Subsample lengths for Transducer (4x confirmed)
+              decoded_lens = feat_lens // 4
+              seq_len = enc_out.shape[1]
+              decoded_lens = np.clip(decoded_lens, 0, seq_len)
+-             
++
+              decoded_phones = transducer_greedy_decode(enc_out, sess_dec, sess_join, vocab, lengths=decoded_lens)
+-             
++
+              for f, r in zip(batch_files, decoded_phones):
+                 print(f"File: {f}")
+                 print(f"Pred: {' '.join(r)}")
+diff --git a/inference/inference.py b/inference/inference.py
+index 3c49470..43fece8 100644
+--- a/inference/inference.py
++++ b/inference/inference.py
+@@ -8,8 +8,7 @@ import soundfile as sf
+ import librosa
+ import argparse
+ 
+-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+-from utils import load_tokens, ctc_greedy_decode, transducer_greedy_decode, get_fbank_extractor
++from zipa.inference.utils import load_tokens, ctc_greedy_decode, transducer_greedy_decode, get_fbank_extractor
+ 
+ def main():
+     parser = argparse.ArgumentParser(description="Run inference using ONNX models.")
+@@ -27,16 +26,16 @@ def main():
+     audio, sr = sf.read(args.audio_file)
+     if len(audio.shape) > 1:
+         audio = audio[:, 0]
+-        
++
+     if sr != 16000:
+         audio = librosa.resample(audio, orig_sr=sr, target_sr=16000)
+-    
++
+     extractor = get_fbank_extractor()
+     audio_tensor = torch.from_numpy(audio).float().unsqueeze(0)
+     features = extractor.extract_batch([audio_tensor], sampling_rate=16000)
+-    feature = features[0].unsqueeze(0) 
++    feature = features[0].unsqueeze(0)
+     feat_lens = np.array([feature.shape[1]], dtype=np.int64)
+-    
++
+     vocab = load_tokens(args.tokens)
+     if not vocab:
+         print("Warning: Vocabulary empty or tokens file not found.")
+@@ -45,27 +44,27 @@ def main():
+         if not os.path.isfile(args.model_path):
+              print(f"Error: For CTC, --model-path must be a file.")
+              sys.exit(1)
+-             
++
+         session = ort.InferenceSession(args.model_path)
+-        
++
+         inputs = {"x": feature.numpy(), "x_lens": feat_lens}
+         outputs = session.run(None, inputs)
+-        log_probs = outputs[0][0] 
+-        
++        log_probs = outputs[0][0]
++
+         phones = ctc_greedy_decode(log_probs, vocab)
+         print(" ".join(phones))
+-        
++
+     elif args.model_type == "transducer":
+         base_path = args.model_path
+         enc_path, dec_path, join_path = None, None, None
+-        
++
+         if os.path.isdir(base_path):
+              search_term = args.suffix
+              for f in os.listdir(base_path):
+                 if f.startswith("encoder-") and f.endswith(search_term):
+                     if search_term == ".onnx" and (".fp16.onnx" in f or ".int8.onnx" in f):
+                         continue
+-                    
++
+                     suffix = f.replace("encoder-", "")
+                     enc_path = os.path.join(base_path, f)
+                     dec_path = os.path.join(base_path, f.replace("encoder-", "decoder-"))
+@@ -74,12 +73,12 @@ def main():
+         else:
+              print("Error: For Transducer, --model-path should be a directory containing the component ONNX files.")
+              sys.exit(1)
+-             
++
+         if enc_path and os.path.exists(enc_path) and os.path.exists(dec_path):
+              sess_enc = ort.InferenceSession(enc_path)
+              sess_dec = ort.InferenceSession(dec_path)
+              sess_join = ort.InferenceSession(join_path)
+-             
++
+              enc_out = sess_enc.run(None, {"x": feature.numpy(), "x_lens": feat_lens})[0][0]
+              decoded_phones = transducer_greedy_decode(enc_out, sess_dec, sess_join, vocab)
+              print(" ".join(decoded_phones))
+diff --git a/scripts/onnx_scripts/test_onnx_ctc.py b/scripts/onnx_scripts/test_onnx_ctc.py
+index e3ee7a2..8501438 100644
+--- a/scripts/onnx_scripts/test_onnx_ctc.py
++++ b/scripts/onnx_scripts/test_onnx_ctc.py
+@@ -1,47 +1,37 @@
+ 
+-import sys
+ import os
+ 
+-# Add zipformer_crctc to path to allow imports from it
+-# train.py uses "import optim" which requires the dir to be in path
+-sys.path.insert(0, os.path.abspath("zipformer_crctc"))
+-
+-# Import train first to avoid RuntimeError: set_num_interop_threads
+-try:
+-    from train import get_model
+-except ImportError:
+-    # If it fails, maybe we need to rely on sys.path being set correctly
+-    pass
++from zipa.zipformer_crctc.train import get_model
+ 
+ import argparse
+ import torch
+ import onnxruntime as ort
+ import numpy as np
+ from icefall.utils import AttributeDict
+-from zipa_ctc_inference import small_params, large_params
++from zipa.zipa_ctc_inference import small_params, large_params
+ from icefall.utils import AttributeDict
+-from zipa_ctc_inference import small_params, large_params
++from zipa.zipa_ctc_inference import small_params, large_params
+ 
+ def load_pt_model(model_name, pt_path):
+     if "small" in model_name:
+         params = small_params
+     else:
+         params = large_params
+-    
++
+     # Ensure params match the initialization requirements
+     # get_model expects AttributeDict with specific keys
+     # zipa_ctc_inference.small_params seems to have them.
+     # We might need to set device.
+     params.device = torch.device("cpu")
+-    
++
+     # Create model
+     model = get_model(params)
+-    
++
+     # Load checkpoint
+     checkpoint = torch.load(pt_path, map_location="cpu")
+     if "model" in checkpoint:
+         checkpoint = checkpoint["model"]
+-        
++
+     model.load_state_dict(checkpoint, strict=True)
+     model.eval()
+     return model
+@@ -53,8 +43,8 @@ def test_ctc(model_name, checkpoints_dir="checkpoints"):
+     pt_path = os.path.join(exp_dir, "epoch-999.pt")
+     onnx_path = os.path.join(exp_dir, "model.onnx")
+     onnx_fp16_path = os.path.join(exp_dir, "model.fp16.onnx")
+-    
+-    if not os.path.exists(pt_path): 
++
++    if not os.path.exists(pt_path):
+         print(f"  PyTorch model not found at {pt_path}")
+         return
+     if not os.path.exists(onnx_path):
+@@ -72,7 +62,7 @@ def test_ctc(model_name, checkpoints_dir="checkpoints"):
+     B, T, C = 1, 100, 80
+     x = torch.randn(B, T, C)
+     x_lens = torch.tensor([T], dtype=torch.int64)
+-    
++
+     # PyTorch Inference
+     # Model forward might need specific args
+     # ZIPA_CTC.predict uses encoder.forward_encoder and encoder.ctc_output
+@@ -82,26 +72,26 @@ def test_ctc(model_name, checkpoints_dir="checkpoints"):
+     # But get_model returns the Zipformer2 model (encoder) directly?
+     # zipa_ctc_inference.py says: self.encoder = get_model(params)
+     # So pt_model IS the encoder (Zipformer2).
+-    
++
+     # Wait, in export-onnx-ctc.py:
+-    # model = get_model(params) ... 
++    # model = get_model(params) ...
+     # model = OnnxModel(encoder=model.encoder, encoder_embed=model.encoder_embed, ctc_output=model.ctc_output)
+-    
++
+     # It seems get_model returns a wrapper that HAS .encoder, .encoder_embed, .ctc_output?
+     # Let's check zipformer_crctc/train.py or infer from usage.
+-    # zipa_ctc_inference: self.encoder = get_model(params); 
++    # zipa_ctc_inference: self.encoder = get_model(params);
+     # encoder_out, _ = self.encoder.forward_encoder(feature, feature_lens)
+     # ctc_output = self.encoder.ctc_output(encoder_out)
+-    
++
+     # So pt_model has forward_encoder.
+-    
++
+     with torch.no_grad():
+         # forward_encoder expects (x, x_lens)
+         # x: (N, T, C)
+         encoder_out, encoder_out_lens = pt_model.forward_encoder(x, x_lens)
+         # ctc_output: (N, T, Vocab)
+         log_probs_pt = pt_model.ctc_output(encoder_out)
+-        
++
+     print(f"  PyTorch output shape: {log_probs_pt.shape}")
+ 
+     # ONNX Inference
+@@ -112,22 +102,22 @@ def test_ctc(model_name, checkpoints_dir="checkpoints"):
+     }
+     onnx_out = session.run(None, onnx_inputs)
+     log_probs_onnx = onnx_out[0]
+-    
++
+     print(f"  ONNX output shape: {log_probs_onnx.shape}")
+-    
++
+     # Compare
+     # Output shapes might differ slightly if ONNX handles padding differently?
+     # But usually they match.
+     diff = np.abs(log_probs_pt.numpy() - log_probs_onnx).max()
+     print(f"  Max difference (PT vs ONNX FP32): {diff}")
+-    
++
+     # FP16 Test
+     if os.path.exists(onnx_fp16_path):
+         try:
+             session_fp16 = ort.InferenceSession(onnx_fp16_path)
+             onnx_out_fp16 = session_fp16.run(None, onnx_inputs)
+             log_probs_fp16 = onnx_out_fp16[0]
+-            
++
+             diff_fp16 = np.abs(log_probs_onnx - log_probs_fp16).max()
+             print(f"  Max difference (ONNX FP32 vs ONNX FP16): {diff_fp16}")
+         except Exception as e:
+@@ -141,7 +131,7 @@ def test_ctc(model_name, checkpoints_dir="checkpoints"):
+             session_int8 = ort.InferenceSession(onnx_int8_path)
+             onnx_out_int8 = session_int8.run(None, onnx_inputs)
+             log_probs_int8 = onnx_out_int8[0]
+-            
++
+             diff_int8 = np.abs(log_probs_onnx - log_probs_int8).max()
+             print(f"  Max difference (ONNX FP32 vs ONNX INT8): {diff_int8}")
+         except Exception as e:
+@@ -152,13 +142,12 @@ if __name__ == "__main__":
+     parser.add_argument("--model", type=str, help="Model name to test")
+     parser.add_argument("--all", action="store_true", help="Test all models")
+     args = parser.parse_args()
+-    
++
+     models = [d for d in os.listdir("checkpoints") if os.path.isdir(os.path.join("checkpoints", d))]
+-    
++
+     if args.model:
+         test_ctc(args.model)
+     elif args.all:
+         for m in models:
+             if "zipa-cr-" in m: # Only test CTC models with this script
+                 test_ctc(m)
+-
+diff --git a/zipa_ctc_inference.py b/zipa_ctc_inference.py
+index baf30ee..bdab60d 100644
+--- a/zipa_ctc_inference.py
++++ b/zipa_ctc_inference.py
+@@ -1,12 +1,7 @@
+-import sys
+-import os
+-zipformer_path = os.path.abspath("./zipformer_crctc")
+-sys.path.insert(0, zipformer_path)
+-
+ import torch
+ import torch.nn as nn
+ 
+-from zipformer_crctc.train import get_model
++from zipa.zipformer_crctc.train import get_model
+ from icefall.utils import AttributeDict
+ from icefall.decode import ctc_greedy_search
+ 
+@@ -109,12 +104,12 @@ class ZIPA_CTC(nn.Module):
+ 
+     def __init__(self, params):
+         super().__init__()
+-        
++
+         self.encoder = get_model(params)
+         self.encoder.load_state_dict(torch.load(params.model_path),strict=True)
+         self.encoder.to(params.device)
+         self.encoder.eval()
+-        
++
+         self.bpe_model = spm.SentencePieceProcessor()
+         self.bpe_model.load(params.bpe_model)
+ 
+@@ -125,7 +120,7 @@ class ZIPA_CTC(nn.Module):
+ 
+         encoder_out, encoder_out_lens = self.encoder.forward_encoder(feature.to(self.device), feature_lens.to(self.device))
+         ctc_output = self.encoder.ctc_output(encoder_out)  # (N, T, C)
+-        
++
+         hyps = ctc_greedy_search(ctc_output, encoder_out_lens)
+         # hyps is a list of str, e.g., ['xxx yyy zzz', ...]
+         hyps = self.bpe_model.decode(hyps)
+@@ -147,31 +142,31 @@ class ZIPA_CTC(nn.Module):
+ 
+         features, feature_lens = self.get_fbank(audio)
+         hyps = self.predict(features, feature_lens)
+-        
++
+         return hyps
+ 
+ 
+ def initialize_model(model_path, bpe_model):
+-    
++
+     if "small" in model_path:
+         params =  small_params
+     elif "large" in model_path:
+         params = large_params
+     else:
+         raise ValueError("model_name must contain 'small' or 'large'")
+-        
++
+     params.bpe_model = bpe_model
+     params.model_path = model_path
+     params.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+ 
+     return ZIPA_CTC(params)
+ 
+-    
++
+ if __name__ == "__main__":
+ 
+     import torchaudio
+ 
+-   
++
+     model_path = "zipformer_weights/zipa_large_crctc_500000_avg10.pth"
+     bpe_model_path = "ipa_simplified/unigram_127.model"
+ 
+@@ -183,4 +178,4 @@ if __name__ == "__main__":
+ 
+     # Run inference
+     output = model.inference(dummy_audio)
+-    print("Predicted transcript:", output)
+\ No newline at end of file
++    print("Predicted transcript:", output)
+diff --git a/zipa_transducer_inference.py b/zipa_transducer_inference.py
+index ef5ff87..2e63d12 100644
+--- a/zipa_transducer_inference.py
++++ b/zipa_transducer_inference.py
+@@ -1,14 +1,9 @@
+-import sys
+-import os
+-zipformer_path = os.path.abspath("./zipformer_transducer")
+-sys.path.insert(0, zipformer_path)
+-
+ import torch
+ import torch.nn as nn
+ 
+-from zipformer_transducer.train import get_model
++from zipa.zipformer_transducer.train import get_model
+ from icefall.utils import AttributeDict
+-from zipformer_transducer.beam_search import (
++from zipa.zipformer_transducer.beam_search import (
+     greedy_search,
+     greedy_search_batch,
+     )
+@@ -113,7 +108,7 @@ class ZIPA_Transducer(nn.Module):
+ 
+     def __init__(self, params):
+         super().__init__()
+-        
++
+         self.bpe_model = spm.SentencePieceProcessor()
+         self.bpe_model.load(params.bpe_model)
+         params.blank_id = self.bpe_model.piece_to_id("<blk>")
+@@ -155,31 +150,31 @@ class ZIPA_Transducer(nn.Module):
+ 
+         features, feature_lens = self.get_fbank(audio)
+         hyps = self.predict(features, feature_lens)
+-        
++
+         return hyps
+ 
+ 
+ def initialize_model(model_path, bpe_model):
+-    
++
+     if "small" in model_path:
+         params =  small_params
+     elif "large" in model_path:
+         params = large_params
+     else:
+         raise ValueError("model_name must contain 'small' or 'large'")
+-        
++
+     params.bpe_model = bpe_model
+     params.model_path = model_path
+     params.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+ 
+     return ZIPA_Transducer(params)
+ 
+-    
++
+ if __name__ == "__main__":
+ 
+     import torchaudio
+ 
+-    
++
+     model_path = "zipformer_weights/zipa_large_noncausal_500000_avg10.pth"
+     bpe_model_path = "ipa_simplified/unigram_127.model"
+ 
+@@ -191,4 +186,4 @@ if __name__ == "__main__":
+ 
+     # Run inference
+     output = model.inference(dummy_audio)
+-    print("Predicted transcript:", output)
+\ No newline at end of file
++    print("Predicted transcript:", output)
+diff --git a/zipformer_crctc/attention_decoder.py b/zipformer_crctc/attention_decoder.py
+index 81682e8..a9afc99 100644
+--- a/zipformer_crctc/attention_decoder.py
++++ b/zipformer_crctc/attention_decoder.py
+@@ -22,8 +22,8 @@ from typing import List, Optional
+ import k2
+ import torch
+ import torch.nn as nn
+-from label_smoothing import LabelSmoothingLoss
+-from scaling import penalize_abs_values_gt
++from zipa.zipformer_crctc.label_smoothing import LabelSmoothingLoss
++from zipa.zipformer_crctc.scaling import penalize_abs_values_gt
+ 
+ from icefall.utils import add_eos, add_sos, make_pad_mask
+ 
+diff --git a/zipformer_crctc/ctc_decode.py b/zipformer_crctc/ctc_decode.py
+index 9dcfe75..10d343b 100644
+--- a/zipformer_crctc/ctc_decode.py
++++ b/zipformer_crctc/ctc_decode.py
+@@ -119,8 +119,8 @@ import k2
+ import sentencepiece as spm
+ import torch
+ import torch.nn as nn
+-from asr_datamodule import MultilingualAsrDataModule
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_crctc.asr_datamodule import MultilingualAsrDataModule
++from zipa.zipformer_crctc.train import add_model_arguments, get_model, get_params
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+@@ -928,7 +928,7 @@ def main():
+     # we need cut ids to display recognition results.
+     args.return_cuts = True
+     librispeech = MultilingualAsrDataModule(args)
+-    
++
+     test_clean_cuts = librispeech.test_clean_cuts()
+     test_other_cuts = librispeech.test_other_cuts()
+     test_doreco_cuts = librispeech.test_doreco_cuts()
+diff --git a/zipformer_crctc/ctc_decode_train_data.py b/zipformer_crctc/ctc_decode_train_data.py
+index 55cd754..29ad22e 100644
+--- a/zipformer_crctc/ctc_decode_train_data.py
++++ b/zipformer_crctc/ctc_decode_train_data.py
+@@ -119,8 +119,8 @@ import k2
+ import sentencepiece as spm
+ import torch
+ import torch.nn as nn
+-from asr_datamodule import MultilingualAsrDataModule
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_crctc.asr_datamodule import MultilingualAsrDataModule
++from zipa.zipformer_crctc.train import add_model_arguments, get_model, get_params
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+@@ -923,23 +923,23 @@ def main():
+     # we need cut ids to display recognition results.
+     args.return_cuts = True
+     librispeech = MultilingualAsrDataModule(args)
+-    
++
+     shars = [i for i in os.listdir('/scratch/lingjzhu_root/lingjzhu1/lingjzhu/unsup_train') if 'jsonl' in i]
+-    
++
+ 
+     for shar in shars:
+         cut = os.path.join('/scratch/lingjzhu_root/lingjzhu1/lingjzhu/unsup_train',shar)
+         recording = cut.replace('cuts','recording').replace('jsonl.gz','tar')
+         test_set = shar.replace('cuts.','').replace('.jsonl.gz','')
+-        
++
+         test_cuts = CutSet.from_shar(
+             fields={
+                 "cuts": [cut],
+                 "recording": [recording]
+             })
+-        
++
+         test_dl = librispeech.test_dataloaders(test_cuts)
+-        
++
+ 
+         results_dict = decode_dataset(
+             dl=test_dl,
+diff --git a/zipformer_crctc/decode.py b/zipformer_crctc/decode.py
+index 6e28818..e0beddd 100644
+--- a/zipformer_crctc/decode.py
++++ b/zipformer_crctc/decode.py
+@@ -106,8 +106,8 @@ import k2
+ import sentencepiece as spm
+ import torch
+ import torch.nn as nn
+-from asr_datamodule import MultilingualAsrDataModule
+-from beam_search import (
++from zipa.zipformer_crctc.asr_datamodule import MultilingualAsrDataModule
++from zipa.zipformer_crctc.beam_search import (
+     beam_search,
+     fast_beam_search_nbest,
+     fast_beam_search_nbest_LG,
+@@ -121,7 +121,7 @@ from beam_search import (
+     modified_beam_search_lm_shallow_fusion,
+     modified_beam_search_LODR,
+ )
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_crctc.train import add_model_arguments, get_model, get_params
+ 
+ from icefall import ContextGraph, LmScorer, NgramLm
+ from icefall.checkpoint import (
+diff --git a/zipformer_crctc/decode_gigaspeech.py b/zipformer_crctc/decode_gigaspeech.py
+index 3cda337..c0d0a3a 100644
+--- a/zipformer_crctc/decode_gigaspeech.py
++++ b/zipformer_crctc/decode_gigaspeech.py
+@@ -106,8 +106,8 @@ import k2
+ import sentencepiece as spm
+ import torch
+ import torch.nn as nn
+-from asr_datamodule import LibriSpeechAsrDataModule
+-from beam_search import (
++from zipa.zipformer_crctc.asr_datamodule import LibriSpeechAsrDataModule
++from zipa.zipformer_crctc.beam_search import (
+     beam_search,
+     fast_beam_search_nbest,
+     fast_beam_search_nbest_LG,
+@@ -121,7 +121,7 @@ from beam_search import (
+     modified_beam_search_lm_shallow_fusion,
+     modified_beam_search_LODR,
+ )
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_crctc.train import add_model_arguments, get_model, get_params
+ 
+ from icefall import ContextGraph, LmScorer, NgramLm
+ from icefall.checkpoint import (
+diff --git a/zipformer_crctc/decode_stream.py b/zipformer_crctc/decode_stream.py
+index d6918bf..4e4e79c 100644
+--- a/zipformer_crctc/decode_stream.py
++++ b/zipformer_crctc/decode_stream.py
+@@ -20,7 +20,7 @@ from typing import List, Optional, Tuple
+ 
+ import k2
+ import torch
+-from beam_search import Hypothesis, HypothesisList
++from zipa.zipformer_crctc.beam_search import Hypothesis, HypothesisList
+ 
+ from icefall.utils import AttributeDict
+ 
+diff --git a/zipformer_crctc/decoder.py b/zipformer_crctc/decoder.py
+index 7ce4449..16dc7f2 100644
+--- a/zipformer_crctc/decoder.py
++++ b/zipformer_crctc/decoder.py
+@@ -17,7 +17,7 @@
+ import torch
+ import torch.nn as nn
+ import torch.nn.functional as F
+-from scaling import Balancer
++from zipa.zipformer_crctc.scaling import Balancer
+ 
+ 
+ class Decoder(nn.Module):
+diff --git a/zipformer_crctc/export-onnx-ctc.py b/zipformer_crctc/export-onnx-ctc.py
+index 20cb5c3..cbe51f2 100644
+--- a/zipformer_crctc/export-onnx-ctc.py
++++ b/zipformer_crctc/export-onnx-ctc.py
+@@ -74,9 +74,9 @@ import torch
+ import torch.nn as nn
+ from onnxruntime.quantization import QuantType, quantize_dynamic
+ from onnxconverter_common import float16
+-from scaling_converter import convert_scaled_to_non_scaled
+-from train import add_model_arguments, get_model, get_params
+-from zipformer import Zipformer2
++from zipa.zipformer_crctc.scaling_converter import convert_scaled_to_non_scaled
++from zipa.zipformer_crctc.train import add_model_arguments, get_model, get_params
++from zipa.zipformer_crctc.zipformer import Zipformer2
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+diff --git a/zipformer_crctc/export-onnx-streaming-ctc.py b/zipformer_crctc/export-onnx-streaming-ctc.py
+index 1eba609..9164d24 100644
+--- a/zipformer_crctc/export-onnx-streaming-ctc.py
++++ b/zipformer_crctc/export-onnx-streaming-ctc.py
+@@ -56,9 +56,9 @@ import onnx
+ import torch
+ import torch.nn as nn
+ from onnxruntime.quantization import QuantType, quantize_dynamic
+-from scaling_converter import convert_scaled_to_non_scaled
+-from train import add_model_arguments, get_model, get_params
+-from zipformer import Zipformer2
++from zipa.zipformer_crctc.scaling_converter import convert_scaled_to_non_scaled
++from zipa.zipformer_crctc.train import add_model_arguments, get_model, get_params
++from zipa.zipformer_crctc.zipformer import Zipformer2
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+diff --git a/zipformer_crctc/export-onnx-streaming.py b/zipformer_crctc/export-onnx-streaming.py
+index e5ceb36..c449246 100644
+--- a/zipformer_crctc/export-onnx-streaming.py
++++ b/zipformer_crctc/export-onnx-streaming.py
+@@ -73,12 +73,12 @@ import k2
+ import onnx
+ import torch
+ import torch.nn as nn
+-from decoder import Decoder
++from zipa.zipformer_crctc.decoder import Decoder
+ from onnxconverter_common import float16
+ from onnxruntime.quantization import QuantType, quantize_dynamic
+-from scaling_converter import convert_scaled_to_non_scaled
+-from train import add_model_arguments, get_model, get_params
+-from zipformer import Zipformer2
++from zipa.zipformer_crctc.scaling_converter import convert_scaled_to_non_scaled
++from zipa.zipformer_crctc.train import add_model_arguments, get_model, get_params
++from zipa.zipformer_crctc.zipformer import Zipformer2
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+@@ -777,7 +777,7 @@ def main():
+     # See https://onnxruntime.ai/docs/performance/model-optimizations/quantization.html#data-type-selection
+ 
+     logging.info("Generate int8 quantization models")
+-    
++
+     encoder_filename_int8 = params.exp_dir / f"encoder-{suffix}.int8.onnx"
+     quantize_dynamic(
+         model_input=encoder_filename,
+diff --git a/zipformer_crctc/export-onnx.py b/zipformer_crctc/export-onnx.py
+index ed8a0ef..d65c06e 100644
+--- a/zipformer_crctc/export-onnx.py
++++ b/zipformer_crctc/export-onnx.py
+@@ -69,12 +69,12 @@ import k2
+ import onnx
+ import torch
+ import torch.nn as nn
+-from decoder import Decoder
++from zipa.zipformer_crctc.decoder import Decoder
+ from onnxconverter_common import float16
+ from onnxruntime.quantization import QuantType, quantize_dynamic
+-from scaling_converter import convert_scaled_to_non_scaled
+-from train import add_model_arguments, get_model, get_params
+-from zipformer import Zipformer2
++from zipa.zipformer_crctc.scaling_converter import convert_scaled_to_non_scaled
++from zipa.zipformer_crctc.train import add_model_arguments, get_model, get_params
++from zipa.zipformer_crctc.zipformer import Zipformer2
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+diff --git a/zipformer_crctc/export.py b/zipformer_crctc/export.py
+index 1f3373c..724b781 100644
+--- a/zipformer_crctc/export.py
++++ b/zipformer_crctc/export.py
+@@ -165,7 +165,7 @@ from typing import List, Tuple
+ 
+ import k2
+ import torch
+-from scaling_converter import convert_scaled_to_non_scaled
++from zipa.zipformer_crctc.scaling_converter import convert_scaled_to_non_scaled
+ from torch import Tensor, nn
+ from train import add_model_arguments, get_model, get_params
+ 
+diff --git a/zipformer_crctc/finetune.py b/zipformer_crctc/finetune.py
+index 2ff6319..dd10ab8 100644
+--- a/zipformer_crctc/finetune.py
++++ b/zipformer_crctc/finetune.py
+@@ -62,26 +62,26 @@ from shutil import copyfile
+ from typing import Any, Dict, List, Optional, Tuple, Union
+ 
+ import k2
+-import optim
++import zipa.zipformer_crctc.optim
+ import sentencepiece as spm
+ import torch
+ import torch.multiprocessing as mp
+ import torch.nn as nn
+-from asr_datamodule import LibriSpeechAsrDataModule
+-from decoder import Decoder
+-from joiner import Joiner
++from zipa.zipformer_crctc.asr_datamodule import LibriSpeechAsrDataModule
++from zipa.zipformer_crctc.decoder import Decoder
++from zipa.zipformer_crctc.joiner import Joiner
+ from lhotse.cut import Cut, CutSet
+ from lhotse.dataset.sampling.base import CutSampler
+ from lhotse.utils import fix_random_seed
+-from model import AsrModel
+-from optim import Eden, ScaledAdam
+-from scaling import ScheduledFloat
+-from subsampling import Conv2dSubsampling
++from zipa.zipformer_crctc.model import AsrModel
++from zipa.zipformer_crctc.optim import Eden, ScaledAdam
++from zipa.zipformer_crctc.scaling import ScheduledFloat
++from zipa.zipformer_crctc.subsampling import Conv2dSubsampling
+ from torch import Tensor
+ from torch.cuda.amp import GradScaler
+ from torch.nn.parallel import DistributedDataParallel as DDP
+ from torch.utils.tensorboard import SummaryWriter
+-from zipformer import Zipformer2
++from zipa.zipformer_crctc.zipformer import Zipformer2
+ 
+ from icefall import diagnostics
+ from icefall.checkpoint import load_checkpoint, remove_checkpoints
+@@ -102,7 +102,7 @@ from icefall.utils import (
+     str2bool,
+ )
+ 
+-LRSchedulerType = Union[torch.optim.lr_scheduler._LRScheduler, optim.LRScheduler]
++LRSchedulerType = Union[torch.optim.lr_scheduler._LRScheduler, zipa.zipformer_crctc.optim.LRScheduler]
+ 
+ 
+ def get_adjusted_batch_count(params: AttributeDict) -> float:
+diff --git a/zipformer_crctc/generate_averaged_model.py b/zipformer_crctc/generate_averaged_model.py
+index 68111fa..41efcb5 100644
+--- a/zipformer_crctc/generate_averaged_model.py
++++ b/zipformer_crctc/generate_averaged_model.py
+@@ -42,7 +42,7 @@ from pathlib import Path
+ 
+ import k2
+ import torch
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_crctc.train import add_model_arguments, get_model, get_params
+ 
+ from icefall.checkpoint import average_checkpoints_with_averaged_model, find_checkpoints
+ 
+diff --git a/zipformer_crctc/jit_pretrained_ctc.py b/zipformer_crctc/jit_pretrained_ctc.py
+index fcd07ae..7d6c084 100644
+--- a/zipformer_crctc/jit_pretrained_ctc.py
++++ b/zipformer_crctc/jit_pretrained_ctc.py
+@@ -93,10 +93,10 @@ import k2
+ import kaldifeat
+ import torch
+ import torchaudio
+-from ctc_decode import get_decoding_params
+-from export import num_tokens
++from zipa.zipformer_crctc.ctc_decode import get_decoding_params
++from zipa.zipformer_crctc.export import num_tokens
+ from torch.nn.utils.rnn import pad_sequence
+-from train import get_params
++from zipa.zipformer_crctc.train import get_params
+ 
+ from icefall.decode import (
+     get_lattice,
+diff --git a/zipformer_crctc/joiner.py b/zipformer_crctc/joiner.py
+index 0406efe..9a03c80 100644
+--- a/zipformer_crctc/joiner.py
++++ b/zipformer_crctc/joiner.py
+@@ -16,7 +16,7 @@
+ 
+ import torch
+ import torch.nn as nn
+-from scaling import ScaledLinear
++from zipa.zipformer_crctc.scaling import ScaledLinear
+ 
+ 
+ class Joiner(nn.Module):
+diff --git a/zipformer_crctc/model.py b/zipformer_crctc/model.py
+index 9086736..f19645a 100644
+--- a/zipformer_crctc/model.py
++++ b/zipformer_crctc/model.py
+@@ -21,11 +21,11 @@ from typing import Optional, Tuple
+ import k2
+ import torch
+ import torch.nn as nn
+-from encoder_interface import EncoderInterface
+-from scaling import ScaledLinear
++from zipa.zipformer_crctc.encoder_interface import EncoderInterface
++from zipa.zipformer_crctc.scaling import ScaledLinear
+ 
+ from icefall.utils import add_sos, make_pad_mask
+-from spec_augment import SpecAugment, time_warp
++from zipa.zipformer_crctc.spec_augment import SpecAugment, time_warp
+ 
+ 
+ class AsrModel(nn.Module):
+@@ -116,25 +116,25 @@ class AsrModel(nn.Module):
+                 nn.Linear(encoder_dim, vocab_size),
+                 nn.LogSoftmax(dim=-1),
+             )
+-            
+-            
++
++
+         self.use_ctc_hybrid_head = use_ctc_hybrid_head
+         if use_ctc_hybrid_head:
+             logging.info("Initializing CTC hybrid head")
+-            
++
+             self.ctc_output = nn.Sequential(
+                 nn.Dropout(p=0.1),
+                 nn.Linear(encoder_dim, vocab_size-1),
+                 nn.LogSoftmax(dim=-1),
+             )
+-            
++
+             self.blank_pred = torch.nn.Sequential(
+-                            torch.nn.Tanh(), 
+-                            torch.nn.Dropout(p=0.1), 
+-                            torch.nn.Linear(encoder_dim, 1), 
++                            torch.nn.Tanh(),
++                            torch.nn.Dropout(p=0.1),
++                            torch.nn.Linear(encoder_dim, 1),
+                             torch.nn.LogSigmoid()
+                             )
+-            
++
+ 
+         self.use_attention_decoder = use_attention_decoder
+         if use_attention_decoder:
+@@ -233,7 +233,7 @@ class AsrModel(nn.Module):
+             scale_prob = torch.clamp(1 - torch.exp(blank_logprob), min=1e-6)
+             ctc_output = torch.log(scale_prob) + ctc_output
+             ctc_output = torch.cat((blank_logprob,ctc_output), dim=-1).contiguous()
+-        
++
+         ctc_loss = torch.nn.functional.ctc_loss(
+             log_probs=ctc_output.permute(1, 0, 2),  # (T, 2 * N, C)
+             targets=targets.cpu(),
+@@ -242,8 +242,8 @@ class AsrModel(nn.Module):
+             reduction="sum",
+             zero_infinity=True,
+         )
+-        
+-                
++
++
+         # Compute consistency regularization loss
+         exchanged_targets = ctc_output.detach().chunk(2, dim=0)
+         exchanged_targets = torch.cat(
+@@ -557,4 +557,4 @@ def downsample_time_mask(time_mask: torch.Tensor, dtype: torch.dtype):
+     #    time_mask, kernel_size=2, stride=1, padding=0, ceil_mode=True
+     #)
+     time_mask = time_mask.transpose(1, 2)  # (N * 2, T', 1)
+-    return time_mask
+\ No newline at end of file
++    return time_mask
+diff --git a/zipformer_crctc/my_profile.py b/zipformer_crctc/my_profile.py
+index 7e1fd77..fa17c44 100644
+--- a/zipformer_crctc/my_profile.py
++++ b/zipformer_crctc/my_profile.py
+@@ -26,16 +26,16 @@ from typing import Tuple
+ 
+ import sentencepiece as spm
+ import torch
+-from scaling import BiasNorm
++from zipa.zipformer_crctc.scaling import BiasNorm
+ from torch import Tensor, nn
+-from train import (
++from zipa.zipformer_crctc.train import (
+     add_model_arguments,
+     get_encoder_embed,
+     get_encoder_model,
+     get_joiner_model,
+     get_params,
+ )
+-from zipformer import BypassModule
++from zipa.zipformer_crctc.zipformer import BypassModule
+ 
+ from icefall.profiler import get_model_profile
+ from icefall.utils import make_pad_mask
+diff --git a/zipformer_crctc/onnx_check.py b/zipformer_crctc/onnx_check.py
+index b558a5d..cc8dd5a 100644
+--- a/zipformer_crctc/onnx_check.py
++++ b/zipformer_crctc/onnx_check.py
+@@ -80,7 +80,7 @@ import argparse
+ import logging
+ 
+ import torch
+-from onnx_pretrained import OnnxModel
++from zipa.zipformer_crctc.onnx_pretrained import OnnxModel
+ 
+ 
+ def get_parser():
+diff --git a/zipformer_crctc/onnx_decode.py b/zipformer_crctc/onnx_decode.py
+index 4492944..9ff3828 100644
+--- a/zipformer_crctc/onnx_decode.py
++++ b/zipformer_crctc/onnx_decode.py
+@@ -76,9 +76,9 @@ from typing import List, Tuple
+ 
+ import torch
+ import torch.nn as nn
+-from asr_datamodule import LibriSpeechAsrDataModule
++from zipa.zipformer_crctc.asr_datamodule import LibriSpeechAsrDataModule
+ from k2 import SymbolTable
+-from onnx_pretrained import OnnxModel, greedy_search
++from zipa.zipformer_crctc.onnx_pretrained import OnnxModel, greedy_search
+ 
+ from icefall.utils import setup_logger, store_transcripts, write_error_stats
+ 
+diff --git a/zipformer_crctc/pretrained.py b/zipformer_crctc/pretrained.py
+index 9f3571b..767ff43 100644
+--- a/zipformer_crctc/pretrained.py
++++ b/zipformer_crctc/pretrained.py
+@@ -117,14 +117,14 @@ import k2
+ import kaldifeat
+ import torch
+ import torchaudio
+-from beam_search import (
++from zipa.zipformer_crctc.beam_search import (
+     fast_beam_search_one_best,
+     greedy_search_batch,
+     modified_beam_search,
+ )
+-from export import num_tokens
++from zipa.zipformer_crctc.export import num_tokens
+ from torch.nn.utils.rnn import pad_sequence
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_crctc.train import add_model_arguments, get_model, get_params
+ 
+ 
+ def get_parser():
+diff --git a/zipformer_crctc/pretrained_ctc.py b/zipformer_crctc/pretrained_ctc.py
+index 4341ef6..6cbfb62 100644
+--- a/zipformer_crctc/pretrained_ctc.py
++++ b/zipformer_crctc/pretrained_ctc.py
+@@ -101,10 +101,10 @@ import k2
+ import kaldifeat
+ import torch
+ import torchaudio
+-from ctc_decode import get_decoding_params
+-from export import num_tokens
++from zipa.zipformer_crctc.ctc_decode import get_decoding_params
++from zipa.zipformer_crctc.export import num_tokens
+ from torch.nn.utils.rnn import pad_sequence
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_crctc.train import add_model_arguments, get_model, get_params
+ 
+ from icefall.decode import (
+     get_lattice,
+diff --git a/zipformer_crctc/scaling.py b/zipformer_crctc/scaling.py
+index 164cc7b..5958ca2 100644
+--- a/zipformer_crctc/scaling.py
++++ b/zipformer_crctc/scaling.py
+@@ -24,7 +24,7 @@ import k2
+ import torch
+ import torch.nn as nn
+ from torch import Tensor
+-from torch.cuda.amp import custom_bwd, custom_fwd
++from torch.amp import custom_bwd, custom_fwd
+ 
+ 
+ def logaddexp_onnx(x: Tensor, y: Tensor) -> Tensor:
+@@ -1302,7 +1302,7 @@ class MulForDropout3(torch.autograd.Function):
+     # returns (x * y * alpha) where alpha is a float and y doesn't require
+     # grad and is zero-or-one.
+     @staticmethod
+-    @custom_fwd
++    @custom_fwd(device_type="cuda")
+     def forward(ctx, x, y, alpha):
+         assert not y.requires_grad
+         ans = x * y * alpha
+@@ -1311,7 +1311,7 @@ class MulForDropout3(torch.autograd.Function):
+         return ans
+ 
+     @staticmethod
+-    @custom_bwd
++    @custom_bwd(device_type="cuda")
+     def backward(ctx, ans_grad):
+         (ans,) = ctx.saved_tensors
+         x_grad = ctx.alpha * ans_grad * (ans != 0)
+@@ -1508,7 +1508,7 @@ def SwooshRForward(x: Tensor):
+ 
+ class ActivationDropoutAndLinearFunction(torch.autograd.Function):
+     @staticmethod
+-    @custom_fwd
++    @custom_fwd(device_type="cuda")
+     def forward(
+         ctx,
+         x: Tensor,
+@@ -1547,7 +1547,7 @@ class ActivationDropoutAndLinearFunction(torch.autograd.Function):
+         return x
+ 
+     @staticmethod
+-    @custom_bwd
++    @custom_bwd(device_type="cuda")
+     def backward(ctx, ans_grad: Tensor):
+         saved = ctx.saved_tensors
+         (x, weight, bias, dropout_mask) = saved
+diff --git a/zipformer_crctc/scaling_converter.py b/zipformer_crctc/scaling_converter.py
+index 1f95648..c2713a9 100644
+--- a/zipformer_crctc/scaling_converter.py
++++ b/zipformer_crctc/scaling_converter.py
+@@ -27,7 +27,7 @@ from typing import List
+ 
+ import torch
+ import torch.nn as nn
+-from scaling import (
++from zipa.zipformer_crctc.scaling import (
+     Balancer,
+     Dropout3,
+     ScaleGrad,
+@@ -37,7 +37,7 @@ from scaling import (
+     SwooshROnnx,
+     Whiten,
+ )
+-from zipformer import CompactRelPositionalEncoding
++from zipa.zipformer_crctc.zipformer import CompactRelPositionalEncoding
+ 
+ 
+ # Copied from https://pytorch.org/docs/1.9.0/_modules/torch/nn/modules/module.html#Module.get_submodule  # noqa
+diff --git a/zipformer_crctc/streaming_beam_search.py b/zipformer_crctc/streaming_beam_search.py
+index 3c8565b..8c0176a 100644
+--- a/zipformer_crctc/streaming_beam_search.py
++++ b/zipformer_crctc/streaming_beam_search.py
+@@ -20,8 +20,8 @@ from typing import List
+ import k2
+ import torch
+ import torch.nn as nn
+-from beam_search import Hypothesis, HypothesisList, get_hyps_shape
+-from decode_stream import DecodeStream
++from zipa.zipformer_crctc.beam_search import Hypothesis, HypothesisList, get_hyps_shape
++from zipa.zipformer_crctc.decode_stream import DecodeStream
+ 
+ from icefall.decode import one_best_decoding
+ from icefall.utils import get_texts
+diff --git a/zipformer_crctc/streaming_decode.py b/zipformer_crctc/streaming_decode.py
+index 1a19b1e..43be376 100644
+--- a/zipformer_crctc/streaming_decode.py
++++ b/zipformer_crctc/streaming_decode.py
+@@ -35,17 +35,17 @@ import logging
+ import math
+ from pathlib import Path
+ from typing import Dict, List, Optional, Tuple
+-import time 
++import time
+ 
+ import k2
+ import numpy as np
+ import sentencepiece as spm
+ import torch
+-from asr_datamodule import MultilingualAsrDataModule
+-from decode_stream import DecodeStream
++from zipa.zipformer_crctc.asr_datamodule import MultilingualAsrDataModule
++from zipa.zipformer_crctc.decode_stream import DecodeStream
+ from kaldifeat import Fbank, FbankOptions
+ from lhotse import CutSet
+-from streaming_beam_search import (
++from zipa.zipformer_crctc.streaming_beam_search import (
+     fast_beam_search_one_best,
+     greedy_search,
+     modified_beam_search,
+diff --git a/zipformer_crctc/subsampling.py b/zipformer_crctc/subsampling.py
+index b2f769d..7d8acae 100644
+--- a/zipformer_crctc/subsampling.py
++++ b/zipformer_crctc/subsampling.py
+@@ -20,7 +20,7 @@ import warnings
+ from typing import Tuple
+ 
+ import torch
+-from scaling import (
++from zipa.zipformer_crctc.scaling import (
+     Balancer,
+     BiasNorm,
+     Dropout3,
+diff --git a/zipformer_crctc/test_scaling.py b/zipformer_crctc/test_scaling.py
+index 5c04291..25eecb5 100644
+--- a/zipformer_crctc/test_scaling.py
++++ b/zipformer_crctc/test_scaling.py
+@@ -2,7 +2,7 @@
+ 
+ import matplotlib.pyplot as plt
+ import torch
+-from scaling import PiecewiseLinear, ScheduledFloat, SwooshL, SwooshR
++from zipa.zipformer_crctc.scaling import PiecewiseLinear, ScheduledFloat, SwooshL, SwooshR
+ 
+ 
+ def test_piecewise_linear():
+diff --git a/zipformer_crctc/test_subsampling.py b/zipformer_crctc/test_subsampling.py
+index 078227f..cf722af 100644
+--- a/zipformer_crctc/test_subsampling.py
++++ b/zipformer_crctc/test_subsampling.py
+@@ -1,8 +1,8 @@
+ #!/usr/bin/env python3
+ 
+ import torch
+-from scaling import ScheduledFloat
+-from subsampling import Conv2dSubsampling
++from zipa.zipformer_crctc.scaling import ScheduledFloat
++from zipa.zipformer_crctc.subsampling import Conv2dSubsampling
+ 
+ 
+ def test_conv2d_subsampling():
+diff --git a/zipformer_crctc/train.py b/zipformer_crctc/train.py
+index 79dc9d1..bc93dbd 100644
+--- a/zipformer_crctc/train.py
++++ b/zipformer_crctc/train.py
+@@ -63,27 +63,27 @@ from typing import Any, Dict, Optional, Tuple, Union
+ import wandb
+ 
+ import k2
+-import optim
++import zipa.zipformer_crctc.optim
+ import sentencepiece as spm
+ import torch
+ import torch.multiprocessing as mp
+ import torch.nn as nn
+-from asr_datamodule import MultilingualAsrDataModule
+-from attention_decoder import AttentionDecoderModel
+-from decoder import Decoder
+-from joiner import Joiner
++from zipa.zipformer_crctc.asr_datamodule import MultilingualAsrDataModule
++from zipa.zipformer_crctc.attention_decoder import AttentionDecoderModel
++from zipa.zipformer_crctc.decoder import Decoder
++from zipa.zipformer_crctc.joiner import Joiner
+ from lhotse.cut import Cut
+-from spec_augment import SpecAugment
++from zipa.zipformer_crctc.spec_augment import SpecAugment
+ from lhotse.dataset.sampling.base import CutSampler
+ from lhotse.utils import fix_random_seed
+-from model import AsrModel
+-from optim import Eden, ScaledAdam
+-from scaling import ScheduledFloat
+-from subsampling import Conv2dSubsampling
++from zipa.zipformer_crctc.model import AsrModel
++from zipa.zipformer_crctc.optim import Eden, ScaledAdam
++from zipa.zipformer_crctc.scaling import ScheduledFloat
++from zipa.zipformer_crctc.subsampling import Conv2dSubsampling
+ from torch import Tensor
+ from torch.cuda.amp import GradScaler
+ from torch.nn.parallel import DistributedDataParallel as DDP
+-from zipformer import Zipformer2
++from zipa.zipformer_crctc.zipformer import Zipformer2
+ 
+ from icefall import diagnostics
+ from icefall.checkpoint import load_checkpoint, remove_checkpoints
+@@ -104,7 +104,7 @@ from icefall.utils import (
+     str2bool,
+ )
+ 
+-LRSchedulerType = Union[torch.optim.lr_scheduler._LRScheduler, optim.LRScheduler]
++LRSchedulerType = Union[torch.optim.lr_scheduler._LRScheduler, zipa.zipformer_crctc.optim.LRScheduler]
+ import warnings
+ warnings.filterwarnings('ignore')
+ 
+@@ -305,7 +305,7 @@ def add_model_arguments(parser: argparse.ArgumentParser):
+         default=False,
+         help="If True, use attention-decoder head.",
+     )
+-    
++
+     parser.add_argument(
+         "--use-cr-ctc",
+         type=str2bool,
+@@ -319,21 +319,21 @@ def add_model_arguments(parser: argparse.ArgumentParser):
+         default=False,
+         help="If True, use consistency-regularized CTC.",
+     )
+-    
++
+     parser.add_argument(
+         "--use-mask-threshold",
+         type=float,
+         default=0.8,
+         help="If True, use consistency-regularized CTC.",
+     )
+-    
++
+     parser.add_argument(
+         "--remove-diacritics",
+         type=str2bool,
+         default=False,
+         help="If True, use consistency-regularized CTC.",
+     )
+-    
++
+ def get_parser():
+     parser = argparse.ArgumentParser(
+         formatter_class=argparse.ArgumentDefaultsHelpFormatter
+@@ -359,13 +359,13 @@ def get_parser():
+         default=True,
+         help="Should various information be logged in wandb.",
+     )
+-    
++
+     parser.add_argument(
+         "--wandb_project",
+         type=str,
+         default="transducer",
+     )
+-    
++
+     parser.add_argument(
+         "--wandb_run",
+         type=str,
+@@ -525,14 +525,14 @@ def get_parser():
+         default=2.0,
+         help="When using cr-ctc, we increase the amount of time-masking in SpecAugment.",
+     )
+-    
++
+     parser.add_argument(
+         "--cr-loss-masked-scale",
+         type=float,
+         default=1.0,
+         help="The value used to scale up the cr_loss at masked positions",
+     )
+-    
++
+     parser.add_argument(
+         "--seed",
+         type=int,
+@@ -987,7 +987,7 @@ def compute_loss(
+     else:
+         supervision_segments = None
+ 
+-        
++
+     with torch.set_grad_enabled(is_training):
+         simple_loss, pruned_loss, ctc_loss, attention_decoder_loss, cr_loss = model(
+             x=feature,
+@@ -1044,7 +1044,7 @@ def compute_loss(
+     if params.use_transducer:
+         info["simple_loss"] = simple_loss.detach().cpu().item()
+         info["pruned_loss"] = pruned_loss.detach().cpu().item()
+-    
++
+     if unsupervised:
+         if use_ctc:
+             info["unsup_ctc_loss"] = ctc_loss.detach().cpu().item()
+@@ -1055,7 +1055,7 @@ def compute_loss(
+             info["ctc_loss"] = ctc_loss.detach().cpu().item()
+             if use_cr_ctc:
+                 info["cr_loss"] = cr_loss.detach().cpu().item()
+-                
++
+     if params.use_attention_decoder:
+         info["attn_decoder_loss"] = attention_decoder_loss.detach().cpu().item()
+ 
+@@ -1190,7 +1190,7 @@ def train_one_epoch(
+             if params.batch_idx_train % params.grad_accumulation == 0:
+                 optimizer.step()
+                 optimizer.zero_grad()
+-            
++
+         except Exception as e:
+             logging.info(
+                 f"Caught exception: {e}."
+@@ -1270,14 +1270,14 @@ def train_one_epoch(
+                 wandb.log(
+                     {"train/learning_rate":cur_lr}, params.batch_idx_train
+                 )
+-                
++
+                 for k,v in loss_info.norm_items():
+                     wandb.log({f"train/current_{k}":v}, params.batch_idx_train)
+-                
++
+                 for k,v in tot_loss.norm_items():
+                     wandb.log({f"train_tot/{k}":v}, params.batch_idx_train)
+-                    
+-                
++
++
+                 if params.use_fp16:
+                     wandb.log(
+                         {"train/grad_scale":cur_grad_scale}, params.batch_idx_train
+@@ -1297,12 +1297,12 @@ def train_one_epoch(
+             logging.info(
+                 f"Maximum memory allocated so far is {torch.cuda.max_memory_allocated()//1000000}MB"
+             )
+-            
++
+             if params.wandb and rank == 0:
+                 for k,v in valid_info.norm_items():
+                     wandb.log({f"valid/{k}":v}, params.batch_idx_train)
+-                
+-            
++
++
+ 
+     loss_value = tot_loss["loss"] / (tot_loss["frames"]+1)
+     params.train_loss = loss_value
+@@ -1420,7 +1420,7 @@ def train_one_epoch_mixed(
+                 torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=100.0)
+                 optimizer.step()
+                 optimizer.zero_grad()
+-            
++
+         except Exception as e:
+             logging.info(
+                 f"Caught exception: {e}."
+@@ -1483,7 +1483,7 @@ def train_one_epoch_mixed(
+             if cur_grad_scale < 1.0e-05:
+                 save_bad_model()
+                 raise_grad_scale_is_too_small_error(cur_grad_scale)
+-        
++
+         if batch_idx % params.log_interval == 0:
+             cur_lr = max(scheduler.get_last_lr())
+             cur_grad_scale = 40 #scaler._scale.item() if params.use_fp16 else 1.0
+@@ -1500,14 +1500,14 @@ def train_one_epoch_mixed(
+                 wandb.log(
+                     {"train/learning_rate":cur_lr}, params.batch_idx_train
+                 )
+-                
++
+                 for k,v in loss_info.norm_items():
+                     wandb.log({f"train/current_{k}":v}, params.batch_idx_train)
+-                
++
+                 for k,v in tot_loss.norm_items():
+                     wandb.log({f"train_tot/{k}":v}, params.batch_idx_train)
+-                    
+-                
++
++
+                 if params.use_fp16:
+                     wandb.log(
+                         {"train/grad_scale":cur_grad_scale}, params.batch_idx_train
+@@ -1527,12 +1527,12 @@ def train_one_epoch_mixed(
+             logging.info(
+                 f"Maximum memory allocated so far is {torch.cuda.max_memory_allocated()//1000000}MB"
+             )
+-            
++
+             if params.wandb and rank == 0:
+                 for k,v in valid_info.norm_items():
+                     wandb.log({f"valid/{k}":v}, params.batch_idx_train)
+-                
+-            
++
++
+ 
+     loss_value = tot_loss["loss"] / (tot_loss["frames"]+1)
+     params.train_loss = loss_value
+@@ -1563,7 +1563,7 @@ def run(rank, world_size, args):
+ 
+     setup_logger(f"{params.exp_dir}/log/log-train")
+     logging.info("Training started")
+-    
++
+     if params.wandb and rank == 0:
+         wandb.init(project=params.wandb_project,name=params.wandb_run,entity='lingjzhu')
+ 
+@@ -1595,7 +1595,7 @@ def run(rank, world_size, args):
+ 
+     num_param = sum([p.numel() for p in model.parameters()])
+     logging.info(f"Number of model parameters: {num_param}")
+-    
++
+     if params.use_cr_ctc:
+         assert params.use_ctc
+         assert not params.enable_spec_aug  # we will do spec_augment in model.py
+@@ -1749,7 +1749,7 @@ def run(rank, world_size, args):
+                 world_size=world_size,
+                 rank=rank,
+             )
+-        
++
+         if params.print_diagnostics:
+             #diagnostic.print_diagnostics()
+             break
+@@ -1851,8 +1851,8 @@ def main():
+     MultilingualAsrDataModule.add_arguments(parser)
+     args = parser.parse_args()
+     args.exp_dir = Path(args.exp_dir)
+-    
+-    
++
++
+     world_size = args.world_size
+     assert world_size >= 1
+     if world_size > 1:
+@@ -1868,4 +1868,4 @@ except RuntimeError:
+     pass
+ 
+ if __name__ == "__main__":
+-    main()
+\ No newline at end of file
++    main()
+diff --git a/zipformer_crctc/zipformer.py b/zipformer_crctc/zipformer.py
+index 2d42593..c107a67 100644
+--- a/zipformer_crctc/zipformer.py
++++ b/zipformer_crctc/zipformer.py
+@@ -24,14 +24,14 @@ import warnings
+ from typing import List, Optional, Tuple, Union
+ 
+ import torch
+-from encoder_interface import EncoderInterface
+-from scaling import (
++from zipa.zipformer_crctc.encoder_interface import EncoderInterface
++from zipa.zipformer_crctc.scaling import (
+     Identity,  # more friendly to backward hooks than nn.Identity(), for diagnostic reasons.
+ )
+-from scaling import (
++from zipa.zipformer_crctc.scaling import (
+     ScaledLinear,  # not as in other dirs.. just scales down initial parameter values.
+ )
+-from scaling import (
++from zipa.zipformer_crctc.scaling import (
+     ActivationDropoutAndLinear,
+     Balancer,
+     BiasNorm,
+@@ -202,12 +202,12 @@ class Zipformer2(EncoderInterface):
+         )
+ 
+ 
+-        
++
+     def get_flops_mlp(self, bs, seq):
+-        # as they're all linear layers. The flops just scales with the parameters       
+-        seq = (seq - 7) // 2 
++        # as they're all linear layers. The flops just scales with the parameters
++        seq = (seq - 7) // 2
+         total_flops = 0.0
+-        
++
+         for i,encoder in enumerate(self.encoders):
+             mlp = 0.0
+             subseq = seq // self.downsampling_factor[i]
+@@ -2088,7 +2088,7 @@ class FeedforwardModule(nn.Module):
+         )
+ 
+         self.out_proj = nn.Linear(feedforward_dim,embed_dim)
+-        
++
+         self.out_whiten = Whiten(
+             num_groups=1,
+             whitening_limit=_whitening_schedule(7.5),
+@@ -2509,4 +2509,4 @@ if __name__ == "__main__":
+     torch.set_num_threads(1)
+     torch.set_num_interop_threads(1)
+     _test_zipformer_main(False)
+-    _test_zipformer_main(True)
+\ No newline at end of file
++    _test_zipformer_main(True)
+diff --git a/zipformer_transducer/attention_decoder.py b/zipformer_transducer/attention_decoder.py
+index 81682e8..d815449 100644
+--- a/zipformer_transducer/attention_decoder.py
++++ b/zipformer_transducer/attention_decoder.py
+@@ -22,8 +22,8 @@ from typing import List, Optional
+ import k2
+ import torch
+ import torch.nn as nn
+-from label_smoothing import LabelSmoothingLoss
+-from scaling import penalize_abs_values_gt
++from zipa.zipformer_transducer.label_smoothing import LabelSmoothingLoss
++from zipa.zipformer_transducer.scaling import penalize_abs_values_gt
+ 
+ from icefall.utils import add_eos, add_sos, make_pad_mask
+ 
+diff --git a/zipformer_transducer/ctc_decode.py b/zipformer_transducer/ctc_decode.py
+index 9a9c58f..08f926a 100644
+--- a/zipformer_transducer/ctc_decode.py
++++ b/zipformer_transducer/ctc_decode.py
+@@ -119,8 +119,8 @@ import k2
+ import sentencepiece as spm
+ import torch
+ import torch.nn as nn
+-from asr_datamodule import LibriSpeechAsrDataModule
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.asr_datamodule import LibriSpeechAsrDataModule
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+diff --git a/zipformer_transducer/decode.py b/zipformer_transducer/decode.py
+index 6304629..f8e010d 100644
+--- a/zipformer_transducer/decode.py
++++ b/zipformer_transducer/decode.py
+@@ -106,8 +106,8 @@ import k2
+ import sentencepiece as spm
+ import torch
+ import torch.nn as nn
+-from asr_datamodule import MultilingualAsrDataModule
+-from beam_search import (
++from zipa.zipformer_transducer.asr_datamodule import MultilingualAsrDataModule
++from zipa.zipformer_transducer.beam_search import (
+     beam_search,
+     fast_beam_search_nbest,
+     fast_beam_search_nbest_LG,
+@@ -121,7 +121,7 @@ from beam_search import (
+     modified_beam_search_lm_shallow_fusion,
+     modified_beam_search_LODR,
+ )
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
+ 
+ from icefall import ContextGraph, LmScorer, NgramLm
+ from icefall.checkpoint import (
+diff --git a/zipformer_transducer/decode_gigaspeech.py b/zipformer_transducer/decode_gigaspeech.py
+index 3cda337..e798c2e 100644
+--- a/zipformer_transducer/decode_gigaspeech.py
++++ b/zipformer_transducer/decode_gigaspeech.py
+@@ -106,8 +106,8 @@ import k2
+ import sentencepiece as spm
+ import torch
+ import torch.nn as nn
+-from asr_datamodule import LibriSpeechAsrDataModule
+-from beam_search import (
++from zipa.zipformer_transducer.asr_datamodule import LibriSpeechAsrDataModule
++from zipa.zipformer_transducer.beam_search import (
+     beam_search,
+     fast_beam_search_nbest,
+     fast_beam_search_nbest_LG,
+@@ -121,7 +121,7 @@ from beam_search import (
+     modified_beam_search_lm_shallow_fusion,
+     modified_beam_search_LODR,
+ )
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
+ 
+ from icefall import ContextGraph, LmScorer, NgramLm
+ from icefall.checkpoint import (
+diff --git a/zipformer_transducer/decode_stream.py b/zipformer_transducer/decode_stream.py
+index d6918bf..e377f5d 100644
+--- a/zipformer_transducer/decode_stream.py
++++ b/zipformer_transducer/decode_stream.py
+@@ -20,7 +20,7 @@ from typing import List, Optional, Tuple
+ 
+ import k2
+ import torch
+-from beam_search import Hypothesis, HypothesisList
++from zipa.zipformer_transducer.beam_search import Hypothesis, HypothesisList
+ 
+ from icefall.utils import AttributeDict
+ 
+diff --git a/zipformer_transducer/decode_train_data.py b/zipformer_transducer/decode_train_data.py
+index 475b6f1..2066f52 100644
+--- a/zipformer_transducer/decode_train_data.py
++++ b/zipformer_transducer/decode_train_data.py
+@@ -106,8 +106,8 @@ import k2
+ import sentencepiece as spm
+ import torch
+ import torch.nn as nn
+-from asr_datamodule import MultilingualAsrDataModule
+-from beam_search import (
++from zipa.zipformer_transducer.asr_datamodule import MultilingualAsrDataModule
++from zipa.zipformer_transducer.beam_search import (
+     beam_search,
+     fast_beam_search_nbest,
+     fast_beam_search_nbest_LG,
+@@ -121,7 +121,7 @@ from beam_search import (
+     modified_beam_search_lm_shallow_fusion,
+     modified_beam_search_LODR,
+ )
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
+ 
+ from icefall import ContextGraph, LmScorer, NgramLm
+ from icefall.checkpoint import (
+@@ -1022,22 +1022,22 @@ def main():
+     librispeech = MultilingualAsrDataModule(args)
+ 
+     shars = [i for i in os.listdir('/scratch/lingjzhu_root/lingjzhu1/lingjzhu/unsup_train') if 'jsonl' in i]
+-    
++
+     for shar in shars:
+         cut = os.path.join('/scratch/lingjzhu_root/lingjzhu1/lingjzhu/unsup_train',shar)
+         recording = cut.replace('cuts','recording').replace('jsonl.gz','tar')
+         test_set = shar.replace('cuts.','').replace('.jsonl.gz','')
+-        
++
+         test_cuts = CutSet.from_shar(
+             fields={
+                 "cuts": [cut],
+                 "recording": [recording]
+             })
+-        
+-        test_dl = librispeech.test_dataloaders(test_cuts)
+-        
+ 
+-        
++        test_dl = librispeech.test_dataloaders(test_cuts)
++
++
++
+         results_dict = decode_dataset(
+             dl=test_dl,
+             params=params,
+diff --git a/zipformer_transducer/decoder.py b/zipformer_transducer/decoder.py
+index 7ce4449..fbc137f 100644
+--- a/zipformer_transducer/decoder.py
++++ b/zipformer_transducer/decoder.py
+@@ -17,7 +17,7 @@
+ import torch
+ import torch.nn as nn
+ import torch.nn.functional as F
+-from scaling import Balancer
++from zipa.zipformer_transducer.scaling import Balancer
+ 
+ 
+ class Decoder(nn.Module):
+diff --git a/zipformer_transducer/export-onnx-ctc.py b/zipformer_transducer/export-onnx-ctc.py
+index 99685f2..3abe82f 100644
+--- a/zipformer_transducer/export-onnx-ctc.py
++++ b/zipformer_transducer/export-onnx-ctc.py
+@@ -73,9 +73,9 @@ import onnx
+ import torch
+ import torch.nn as nn
+ from onnxruntime.quantization import QuantType, quantize_dynamic
+-from scaling_converter import convert_scaled_to_non_scaled
+-from train import add_model_arguments, get_model, get_params
+-from zipformer import Zipformer2
++from zipa.zipformer_transducer.scaling_converter import convert_scaled_to_non_scaled
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.zipformer import Zipformer2
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+diff --git a/zipformer_transducer/export-onnx-streaming-ctc.py b/zipformer_transducer/export-onnx-streaming-ctc.py
+index 1eba609..e9bb47f 100644
+--- a/zipformer_transducer/export-onnx-streaming-ctc.py
++++ b/zipformer_transducer/export-onnx-streaming-ctc.py
+@@ -56,9 +56,9 @@ import onnx
+ import torch
+ import torch.nn as nn
+ from onnxruntime.quantization import QuantType, quantize_dynamic
+-from scaling_converter import convert_scaled_to_non_scaled
+-from train import add_model_arguments, get_model, get_params
+-from zipformer import Zipformer2
++from zipa.zipformer_transducer.scaling_converter import convert_scaled_to_non_scaled
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.zipformer import Zipformer2
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+diff --git a/zipformer_transducer/export-onnx-streaming.py b/zipformer_transducer/export-onnx-streaming.py
+index e5ceb36..0eb0903 100644
+--- a/zipformer_transducer/export-onnx-streaming.py
++++ b/zipformer_transducer/export-onnx-streaming.py
+@@ -73,12 +73,12 @@ import k2
+ import onnx
+ import torch
+ import torch.nn as nn
+-from decoder import Decoder
++from zipa.zipformer_transducer.decoder import Decoder
+ from onnxconverter_common import float16
+ from onnxruntime.quantization import QuantType, quantize_dynamic
+-from scaling_converter import convert_scaled_to_non_scaled
+-from train import add_model_arguments, get_model, get_params
+-from zipformer import Zipformer2
++from zipa.zipformer_transducer.scaling_converter import convert_scaled_to_non_scaled
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.zipformer import Zipformer2
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+@@ -777,7 +777,7 @@ def main():
+     # See https://onnxruntime.ai/docs/performance/model-optimizations/quantization.html#data-type-selection
+ 
+     logging.info("Generate int8 quantization models")
+-    
++
+     encoder_filename_int8 = params.exp_dir / f"encoder-{suffix}.int8.onnx"
+     quantize_dynamic(
+         model_input=encoder_filename,
+diff --git a/zipformer_transducer/export-onnx.py b/zipformer_transducer/export-onnx.py
+index ed8a0ef..080a0b5 100644
+--- a/zipformer_transducer/export-onnx.py
++++ b/zipformer_transducer/export-onnx.py
+@@ -69,12 +69,12 @@ import k2
+ import onnx
+ import torch
+ import torch.nn as nn
+-from decoder import Decoder
++from zipa.zipformer_transducer.decoder import Decoder
+ from onnxconverter_common import float16
+ from onnxruntime.quantization import QuantType, quantize_dynamic
+-from scaling_converter import convert_scaled_to_non_scaled
+-from train import add_model_arguments, get_model, get_params
+-from zipformer import Zipformer2
++from zipa.zipformer_transducer.scaling_converter import convert_scaled_to_non_scaled
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.zipformer import Zipformer2
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+diff --git a/zipformer_transducer/export.py b/zipformer_transducer/export.py
+index 1f3373c..a9871b7 100644
+--- a/zipformer_transducer/export.py
++++ b/zipformer_transducer/export.py
+@@ -165,9 +165,9 @@ from typing import List, Tuple
+ 
+ import k2
+ import torch
+-from scaling_converter import convert_scaled_to_non_scaled
++from zipa.zipformer_transducer.scaling_converter import convert_scaled_to_non_scaled
+ from torch import Tensor, nn
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+diff --git a/zipformer_transducer/finetune.py b/zipformer_transducer/finetune.py
+index 2ff6319..42d8baf 100644
+--- a/zipformer_transducer/finetune.py
++++ b/zipformer_transducer/finetune.py
+@@ -62,26 +62,26 @@ from shutil import copyfile
+ from typing import Any, Dict, List, Optional, Tuple, Union
+ 
+ import k2
+-import optim
++import zipa.zipformer_transducer.optim
+ import sentencepiece as spm
+ import torch
+ import torch.multiprocessing as mp
+ import torch.nn as nn
+-from asr_datamodule import LibriSpeechAsrDataModule
+-from decoder import Decoder
+-from joiner import Joiner
++from zipa.zipformer_transducer.asr_datamodule import LibriSpeechAsrDataModule
++from zipa.zipformer_transducer.decoder import Decoder
++from zipa.zipformer_transducer.joiner import Joiner
+ from lhotse.cut import Cut, CutSet
+ from lhotse.dataset.sampling.base import CutSampler
+ from lhotse.utils import fix_random_seed
+-from model import AsrModel
+-from optim import Eden, ScaledAdam
+-from scaling import ScheduledFloat
+-from subsampling import Conv2dSubsampling
++from zipa.zipformer_transducer.model import AsrModel
++from zipa.zipformer_transducer.optim import Eden, ScaledAdam
++from zipa.zipformer_transducer.scaling import ScheduledFloat
++from zipa.zipformer_transducer.subsampling import Conv2dSubsampling
+ from torch import Tensor
+ from torch.cuda.amp import GradScaler
+ from torch.nn.parallel import DistributedDataParallel as DDP
+ from torch.utils.tensorboard import SummaryWriter
+-from zipformer import Zipformer2
++from zipa.zipformer_transducer.zipformer import Zipformer2
+ 
+ from icefall import diagnostics
+ from icefall.checkpoint import load_checkpoint, remove_checkpoints
+@@ -102,7 +102,7 @@ from icefall.utils import (
+     str2bool,
+ )
+ 
+-LRSchedulerType = Union[torch.optim.lr_scheduler._LRScheduler, optim.LRScheduler]
++LRSchedulerType = Union[torch.optim.lr_scheduler._LRScheduler, zipa.zipformer_transducer.optim.LRScheduler]
+ 
+ 
+ def get_adjusted_batch_count(params: AttributeDict) -> float:
+diff --git a/zipformer_transducer/generate_averaged_model.py b/zipformer_transducer/generate_averaged_model.py
+index 68111fa..9b8dd93 100644
+--- a/zipformer_transducer/generate_averaged_model.py
++++ b/zipformer_transducer/generate_averaged_model.py
+@@ -42,7 +42,7 @@ from pathlib import Path
+ 
+ import k2
+ import torch
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
+ 
+ from icefall.checkpoint import average_checkpoints_with_averaged_model, find_checkpoints
+ 
+diff --git a/zipformer_transducer/jit_pretrained_ctc.py b/zipformer_transducer/jit_pretrained_ctc.py
+index fcd07ae..e9d063e 100644
+--- a/zipformer_transducer/jit_pretrained_ctc.py
++++ b/zipformer_transducer/jit_pretrained_ctc.py
+@@ -93,10 +93,10 @@ import k2
+ import kaldifeat
+ import torch
+ import torchaudio
+-from ctc_decode import get_decoding_params
+-from export import num_tokens
++from zipa.zipformer_transducer.ctc_decode import get_decoding_params
++from zipa.zipformer_transducer.export import num_tokens
+ from torch.nn.utils.rnn import pad_sequence
+-from train import get_params
++from zipa.zipformer_transducer.train import get_params
+ 
+ from icefall.decode import (
+     get_lattice,
+diff --git a/zipformer_transducer/joiner.py b/zipformer_transducer/joiner.py
+index 0406efe..14ddd7a 100644
+--- a/zipformer_transducer/joiner.py
++++ b/zipformer_transducer/joiner.py
+@@ -16,7 +16,7 @@
+ 
+ import torch
+ import torch.nn as nn
+-from scaling import ScaledLinear
++from zipa.zipformer_transducer.scaling import ScaledLinear
+ 
+ 
+ class Joiner(nn.Module):
+diff --git a/zipformer_transducer/model.py b/zipformer_transducer/model.py
+index bd1ed26..d1d1e7c 100644
+--- a/zipformer_transducer/model.py
++++ b/zipformer_transducer/model.py
+@@ -21,8 +21,8 @@ from typing import Optional, Tuple
+ import k2
+ import torch
+ import torch.nn as nn
+-from encoder_interface import EncoderInterface
+-from scaling import ScaledLinear
++from zipa.zipformer_transducer.encoder_interface import EncoderInterface
++from zipa.zipformer_transducer.scaling import ScaledLinear
+ 
+ from icefall.utils import add_sos, make_pad_mask
+ 
+diff --git a/zipformer_transducer/my_profile.py b/zipformer_transducer/my_profile.py
+index 7e1fd77..84e3ccd 100644
+--- a/zipformer_transducer/my_profile.py
++++ b/zipformer_transducer/my_profile.py
+@@ -26,9 +26,9 @@ from typing import Tuple
+ 
+ import sentencepiece as spm
+ import torch
+-from scaling import BiasNorm
++from zipa.zipformer_transducer.scaling import BiasNorm
+ from torch import Tensor, nn
+-from train import (
++from zipa.zipformer_transducer.train import (
+     add_model_arguments,
+     get_encoder_embed,
+     get_encoder_model,
+diff --git a/zipformer_transducer/onnx_check.py b/zipformer_transducer/onnx_check.py
+index b558a5d..6d2014a 100644
+--- a/zipformer_transducer/onnx_check.py
++++ b/zipformer_transducer/onnx_check.py
+@@ -80,7 +80,7 @@ import argparse
+ import logging
+ 
+ import torch
+-from onnx_pretrained import OnnxModel
++from zipa.zipformer_transducer.onnx_pretrained import OnnxModel
+ 
+ 
+ def get_parser():
+diff --git a/zipformer_transducer/onnx_decode.py b/zipformer_transducer/onnx_decode.py
+index 4492944..068a294 100644
+--- a/zipformer_transducer/onnx_decode.py
++++ b/zipformer_transducer/onnx_decode.py
+@@ -76,9 +76,9 @@ from typing import List, Tuple
+ 
+ import torch
+ import torch.nn as nn
+-from asr_datamodule import LibriSpeechAsrDataModule
++from zipa.zipformer_transducer.asr_datamodule import LibriSpeechAsrDataModule
+ from k2 import SymbolTable
+-from onnx_pretrained import OnnxModel, greedy_search
++from zipa.zipformer_transducer.onnx_pretrained import OnnxModel, greedy_search
+ 
+ from icefall.utils import setup_logger, store_transcripts, write_error_stats
+ 
+diff --git a/zipformer_transducer/pretrained.py b/zipformer_transducer/pretrained.py
+index 9f3571b..445902e 100644
+--- a/zipformer_transducer/pretrained.py
++++ b/zipformer_transducer/pretrained.py
+@@ -117,14 +117,14 @@ import k2
+ import kaldifeat
+ import torch
+ import torchaudio
+-from beam_search import (
++from zipa.zipformer_transducer.beam_search import (
+     fast_beam_search_one_best,
+     greedy_search_batch,
+     modified_beam_search,
+ )
+-from export import num_tokens
++from zipa.zipformer_transducer.export import num_tokens
+ from torch.nn.utils.rnn import pad_sequence
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
+ 
+ 
+ def get_parser():
+diff --git a/zipformer_transducer/pretrained_ctc.py b/zipformer_transducer/pretrained_ctc.py
+index 4341ef6..f9a434e 100644
+--- a/zipformer_transducer/pretrained_ctc.py
++++ b/zipformer_transducer/pretrained_ctc.py
+@@ -101,10 +101,10 @@ import k2
+ import kaldifeat
+ import torch
+ import torchaudio
+-from ctc_decode import get_decoding_params
+-from export import num_tokens
++from zipa.zipformer_transducer.ctc_decode import get_decoding_params
++from zipa.zipformer_transducer.export import num_tokens
+ from torch.nn.utils.rnn import pad_sequence
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
+ 
+ from icefall.decode import (
+     get_lattice,
+diff --git a/zipformer_transducer/scaling_converter.py b/zipformer_transducer/scaling_converter.py
+index 1f95648..3c85172 100644
+--- a/zipformer_transducer/scaling_converter.py
++++ b/zipformer_transducer/scaling_converter.py
+@@ -27,7 +27,7 @@ from typing import List
+ 
+ import torch
+ import torch.nn as nn
+-from scaling import (
++from zipa.zipformer_transducer.scaling import (
+     Balancer,
+     Dropout3,
+     ScaleGrad,
+@@ -37,7 +37,7 @@ from scaling import (
+     SwooshROnnx,
+     Whiten,
+ )
+-from zipformer import CompactRelPositionalEncoding
++from zipa.zipformer_transducer.zipformer import CompactRelPositionalEncoding
+ 
+ 
+ # Copied from https://pytorch.org/docs/1.9.0/_modules/torch/nn/modules/module.html#Module.get_submodule  # noqa
+diff --git a/zipformer_transducer/streaming_beam_search.py b/zipformer_transducer/streaming_beam_search.py
+index 3c8565b..017928c 100644
+--- a/zipformer_transducer/streaming_beam_search.py
++++ b/zipformer_transducer/streaming_beam_search.py
+@@ -20,8 +20,8 @@ from typing import List
+ import k2
+ import torch
+ import torch.nn as nn
+-from beam_search import Hypothesis, HypothesisList, get_hyps_shape
+-from decode_stream import DecodeStream
++from zipa.zipformer_transducer.beam_search import Hypothesis, HypothesisList, get_hyps_shape
++from zipa.zipformer_transducer.decode_stream import DecodeStream
+ 
+ from icefall.decode import one_best_decoding
+ from icefall.utils import get_texts
+diff --git a/zipformer_transducer/streaming_decode.py b/zipformer_transducer/streaming_decode.py
+index 1a19b1e..36009cc 100644
+--- a/zipformer_transducer/streaming_decode.py
++++ b/zipformer_transducer/streaming_decode.py
+@@ -35,24 +35,24 @@ import logging
+ import math
+ from pathlib import Path
+ from typing import Dict, List, Optional, Tuple
+-import time 
++import time
+ 
+ import k2
+ import numpy as np
+ import sentencepiece as spm
+ import torch
+-from asr_datamodule import MultilingualAsrDataModule
+-from decode_stream import DecodeStream
++from zipa.zipformer_transducer.asr_datamodule import MultilingualAsrDataModule
++from zipa.zipformer_transducer.decode_stream import DecodeStream
+ from kaldifeat import Fbank, FbankOptions
+ from lhotse import CutSet
+-from streaming_beam_search import (
++from zipa.zipformer_transducer.streaming_beam_search import (
+     fast_beam_search_one_best,
+     greedy_search,
+     modified_beam_search,
+ )
+ from torch import Tensor, nn
+ from torch.nn.utils.rnn import pad_sequence
+-from train import add_model_arguments, get_model, get_params
++from zipa.zipformer_transducer.train import add_model_arguments, get_model, get_params
+ 
+ from icefall.checkpoint import (
+     average_checkpoints,
+diff --git a/zipformer_transducer/subsampling.py b/zipformer_transducer/subsampling.py
+index b2f769d..621c032 100644
+--- a/zipformer_transducer/subsampling.py
++++ b/zipformer_transducer/subsampling.py
+@@ -20,7 +20,7 @@ import warnings
+ from typing import Tuple
+ 
+ import torch
+-from scaling import (
++from zipa.zipformer_transducer.scaling import (
+     Balancer,
+     BiasNorm,
+     Dropout3,
+diff --git a/zipformer_transducer/test_scaling.py b/zipformer_transducer/test_scaling.py
+index 5c04291..108c40b 100644
+--- a/zipformer_transducer/test_scaling.py
++++ b/zipformer_transducer/test_scaling.py
+@@ -2,7 +2,7 @@
+ 
+ import matplotlib.pyplot as plt
+ import torch
+-from scaling import PiecewiseLinear, ScheduledFloat, SwooshL, SwooshR
++from zipa.zipformer_transducer.scaling import PiecewiseLinear, ScheduledFloat, SwooshL, SwooshR
+ 
+ 
+ def test_piecewise_linear():
+diff --git a/zipformer_transducer/test_subsampling.py b/zipformer_transducer/test_subsampling.py
+index 078227f..75362b1 100644
+--- a/zipformer_transducer/test_subsampling.py
++++ b/zipformer_transducer/test_subsampling.py
+@@ -1,8 +1,8 @@
+ #!/usr/bin/env python3
+ 
+ import torch
+-from scaling import ScheduledFloat
+-from subsampling import Conv2dSubsampling
++from zipa.zipformer_transducer.scaling import ScheduledFloat
++from zipa.zipformer_transducer.subsampling import Conv2dSubsampling
+ 
+ 
+ def test_conv2d_subsampling():
+diff --git a/zipformer_transducer/train.py b/zipformer_transducer/train.py
+index 1af9dcb..1c2728c 100644
+--- a/zipformer_transducer/train.py
++++ b/zipformer_transducer/train.py
+@@ -63,26 +63,26 @@ from typing import Any, Dict, Optional, Tuple, Union
+ import wandb
+ 
+ import k2
+-import optim
++import zipa.zipformer_transducer.optim
+ import sentencepiece as spm
+ import torch
+ import torch.multiprocessing as mp
+ import torch.nn as nn
+-from asr_datamodule import MultilingualAsrDataModule
+-from attention_decoder import AttentionDecoderModel
+-from decoder import Decoder
+-from joiner import Joiner
++from zipa.zipformer_transducer.asr_datamodule import MultilingualAsrDataModule
++from zipa.zipformer_transducer.attention_decoder import AttentionDecoderModel
++from zipa.zipformer_transducer.decoder import Decoder
++from zipa.zipformer_transducer.joiner import Joiner
+ from lhotse.cut import Cut
+ from lhotse.dataset.sampling.base import CutSampler
+ from lhotse.utils import fix_random_seed
+-from model import AsrModel
+-from optim import Eden, ScaledAdam
+-from scaling import ScheduledFloat
+-from subsampling import Conv2dSubsampling
++from zipa.zipformer_transducer.model import AsrModel
++from zipa.zipformer_transducer.optim import Eden, ScaledAdam
++from zipa.zipformer_transducer.scaling import ScheduledFloat
++from zipa.zipformer_transducer.subsampling import Conv2dSubsampling
+ from torch import Tensor
+ from torch.cuda.amp import GradScaler
+ from torch.nn.parallel import DistributedDataParallel as DDP
+-from zipformer import Zipformer2
++from zipa.zipformer_transducer.zipformer import Zipformer2
+ 
+ from icefall import diagnostics
+ from icefall.checkpoint import load_checkpoint, remove_checkpoints
+@@ -103,7 +103,7 @@ from icefall.utils import (
+     str2bool,
+ )
+ 
+-LRSchedulerType = Union[torch.optim.lr_scheduler._LRScheduler, optim.LRScheduler]
++LRSchedulerType = Union[torch.optim.lr_scheduler._LRScheduler, zipa.zipformer_transducer.optim.LRScheduler]
+ import warnings
+ warnings.filterwarnings('ignore')
+ 
+@@ -331,13 +331,13 @@ def get_parser():
+         default=True,
+         help="Should various information be logged in wandb.",
+     )
+-    
++
+     parser.add_argument(
+         "--wandb_project",
+         type=str,
+         default="transducer",
+     )
+-    
++
+     parser.add_argument(
+         "--wandb_run",
+         type=str,
+@@ -1058,7 +1058,7 @@ def train_one_epoch(
+             scaler.step(optimizer)
+             scaler.update()
+             optimizer.zero_grad()
+-            
++
+         except Exception as e:
+             logging.info(
+                 f"Caught exception: {e}."
+@@ -1136,14 +1136,14 @@ def train_one_epoch(
+                 wandb.log(
+                     {"train/learning_rate":cur_lr}, params.batch_idx_train
+                 )
+-                
++
+                 for k,v in loss_info.norm_items():
+                     wandb.log({f"train/current_{k}":v}, params.batch_idx_train)
+-                
++
+                 for k,v in tot_loss.norm_items():
+                     wandb.log({f"train_tot/{k}":v}, params.batch_idx_train)
+-                    
+-                
++
++
+                 if params.use_fp16:
+                     wandb.log(
+                         {"train/grad_scale":cur_grad_scale}, params.batch_idx_train
+@@ -1163,14 +1163,14 @@ def train_one_epoch(
+             logging.info(
+                 f"Maximum memory allocated so far is {torch.cuda.max_memory_allocated()//1000000}MB"
+             )
+-            
++
+             if params.wandb and rank == 0:
+                 for k,v in valid_info.norm_items():
+                     wandb.log({f"valid/{k}":v}, params.batch_idx_train)
+-                
++
+         if batch_idx % 100 == 0:
+             logging.info("Cleaning cache to release memory.")
+-            torch.cuda.empty_cache()        
++            torch.cuda.empty_cache()
+ 
+     loss_value = tot_loss["loss"] / tot_loss["frames"]
+     params.train_loss = loss_value
+@@ -1202,7 +1202,7 @@ def run(rank, world_size, args):
+ 
+     setup_logger(f"{params.exp_dir}/log/log-train")
+     logging.info("Training started")
+-    
++
+     if params.wandb and rank == 0:
+         wandb.init(project=params.wandb_project,name=params.wandb_run,entity='lingjzhu')
+ 
+@@ -1452,8 +1452,8 @@ def main():
+     MultilingualAsrDataModule.add_arguments(parser)
+     args = parser.parse_args()
+     args.exp_dir = Path(args.exp_dir)
+-    
+-    
++
++
+     world_size = args.world_size
+     assert world_size >= 1
+     if world_size > 1:
+@@ -1466,4 +1466,4 @@ torch.set_num_threads(1)
+ torch.set_num_interop_threads(1)
+ 
+ if __name__ == "__main__":
+-    main()
+\ No newline at end of file
++    main()
+diff --git a/zipformer_transducer/zipformer.py b/zipformer_transducer/zipformer.py
+index cb23d67..98d7b3c 100644
+--- a/zipformer_transducer/zipformer.py
++++ b/zipformer_transducer/zipformer.py
+@@ -24,14 +24,14 @@ import warnings
+ from typing import List, Optional, Tuple, Union
+ 
+ import torch
+-from encoder_interface import EncoderInterface
+-from scaling import (
++from zipa.zipformer_transducer.encoder_interface import EncoderInterface
++from zipa.zipformer_transducer.scaling import (
+     Identity,  # more friendly to backward hooks than nn.Identity(), for diagnostic reasons.
+ )
+-from scaling import (
++from zipa.zipformer_transducer.scaling import (
+     ScaledLinear,  # not as in other dirs.. just scales down initial parameter values.
+ )
+-from scaling import (
++from zipa.zipformer_transducer.scaling import (
+     ActivationDropoutAndLinear,
+     Balancer,
+     BiasNorm,
+@@ -202,12 +202,12 @@ class Zipformer2(EncoderInterface):
+         )
+ 
+ 
+-        
++
+     def get_flops_mlp(self, bs, seq):
+-        # as they're all linear layers. The flops just scales with the parameters       
+-        seq = (seq - 7) // 2 
++        # as they're all linear layers. The flops just scales with the parameters
++        seq = (seq - 7) // 2
+         total_flops = 0.0
+-        
++
+         for i,encoder in enumerate(self.encoders):
+             mlp = 0.0
+             subseq = seq // self.downsampling_factor[i]
+@@ -2088,7 +2088,7 @@ class FeedforwardModule(nn.Module):
+         )
+ 
+         self.out_proj = nn.Linear(feedforward_dim,embed_dim)
+-        
++
+         self.out_whiten = Whiten(
+             num_groups=1,
+             whitening_limit=_whitening_schedule(7.5),
+@@ -2509,4 +2509,4 @@ if __name__ == "__main__":
+     torch.set_num_threads(1)
+     torch.set_num_interop_threads(1)
+     _test_zipformer_main(False)
+-    _test_zipformer_main(True)
+\ No newline at end of file
++    _test_zipformer_main(True)

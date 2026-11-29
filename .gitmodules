@@ -1,0 +1,9 @@
+[submodule "third-party/zipa/zipa"]
+	path = third-party/zipa/zipa
+	url = https://github.com/NiLuJe/zipa.git
+[submodule "third-party/whipa/whipa"]
+	path = third-party/whipa/whipa
+	url = https://github.com/NiLuJe/whipa.git
+[submodule "third-party/icefall"]
+	path = third-party/icefall
+	url = https://github.com/NiLuJe/icefall.git
