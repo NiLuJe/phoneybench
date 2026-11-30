@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: BSD-3-Clause
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 
 from collections.abc import Iterable
 from functools import singledispatchmethod
