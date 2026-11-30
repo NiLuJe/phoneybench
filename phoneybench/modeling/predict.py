@@ -132,22 +132,8 @@ def load_wikipa() -> pl.DataFrame:
 def load_ouiquiapi() -> pl.DataFrame:
 	logger.info("Loading OuiquiAPI corpus")
 
-	# NOTE: Too many NULLs in the various lists make schema discovery tricky, so enforce the proper one explicitly, or concat won't be happy in case of conflicts...
-	schema = {
-		"title": pl.String,
-		"broad_ipa": pl.List(pl.String),
-		"narrow_ipa": pl.List(pl.String),
-		"usual_ipa": pl.List(pl.String),
-		"loc": pl.String,
-		"ipa": pl.String,
-		"level": pl.String,
-		"utterance": pl.String,
-		"file": pl.String,
-		"audio": pl.List(pl.Float32),
-	}
-
-	fra = pl.scan_parquet(OUIQUIAPI_FRA, schema=schema).with_columns(lang=pl.lit("fra"))
-	bre = pl.scan_parquet(OUIQUIAPI_BRE, schema=schema).with_columns(lang=pl.lit("bre"))
+	fra = pl.scan_parquet(OUIQUIAPI_FRA).with_columns(lang=pl.lit("fra"))
+	bre = pl.scan_parquet(OUIQUIAPI_BRE).with_columns(lang=pl.lit("bre"))
 
 	lf = pl.concat([fra, bre])
 

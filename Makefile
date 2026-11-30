@@ -34,6 +34,8 @@ requirements:
 	uv sync --python=$(PYTHON_VERSION) --compile-bytecode
 
 	# Download models
+	uv tool install hf
+
 	hf download anyspeech/zipa-small-crctc-500k
 	hf download anyspeech/zipa-small-crctc-ns-700k
 	hf download anyspeech/zipa-large-crctc-500k

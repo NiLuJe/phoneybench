@@ -63,6 +63,9 @@ WIKIPA_DS_HF = "pierluigic/WikIPA"
 WIKIPA_LOCAL = EXTERNAL_DATA_DIR / "wikipa.parquet"
 
 ## OuiquiAPI
+# Assuming a WikiPhoneScrape setup alongside us,
+# ln -s ../../../wikiphonescrape/data/processed/fra.parquet data/external/ouiqouiapi_fra.parquet
+# ln -s ../../../wikiphonescrape/data/processed/bre.parquet data/external/ouiqouiapi_bre.parquet
 OUIQUIAPI_FRA = EXTERNAL_DATA_DIR / "ouiqouiapi_fra.parquet"
 OUIQUIAPI_BRE = EXTERNAL_DATA_DIR / "ouiqouiapi_bre.parquet"
 
