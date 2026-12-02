@@ -163,12 +163,12 @@ def load_ouiquiapi() -> pl.DataFrame:
 class EvalTarget(StrEnum):
 	"""Track what we measured when encountering a *list* of references"""
 
-	HEAD = ("head",)
-	BEST = ("best",)
-	WORST = ("worst",)
-	ALL = ("all",)  # i.e., keep the scores against *each* reference individually
-	SINGLE = ("single",)  # i.e., input was not a list ;).
-	UNKNOWN = (auto(),)
+	HEAD = "head"
+	BEST = "best"
+	WORST = "worst"
+	ALL = "all"  # i.e., keep the scores against *each* reference individually
+	SINGLE = "single"  # i.e., input was not a list ;).
+	UNKNOWN = auto()
 
 
 class ASREval(NamedTuple):
@@ -293,12 +293,18 @@ class InferenceContext:
 		logger.info("<green>reference</green> vs. <cyan>prediction</cyan>")
 		results = []
 		for ref, pred in zip(references, transcriptions):
-			e = self.compute_pfer(ref, pred)
-			results.extend(e)
+			evals = self.compute_pfer(ref, pred)
+			results.extend(evals)
 
-			logger.info(
-				f"[<green>{e.reference}</green>] vs. [<cyan>{e.prediction}</cyan>] (PFER: <red>{e.pfer:.2f}</red>%)"
-			)
+			for i, e in enumerate(evals):
+				if e.target is EvalTarget.SINGLE:
+					logger.info(
+						f"{{<red>{e.target}</red>}} [<green>{e.reference}</green>] vs. [<cyan>{e.prediction}</cyan>] (PFER: <red>{e.pfer:.2f}</red>%)"
+					)
+				else:
+					logger.info(
+						f"{{<red>{e.target}</red> <blue>{i}</blue>/<blue>{len(evals)}</blue>}} [<green>{e.reference}</green>] vs. [<cyan>{e.prediction}</cyan>] (PFER: <red>{e.pfer:.2f}</red>%)"
+					)
 
 		return results
 
