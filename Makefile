@@ -7,7 +7,7 @@
 SHELL := /bin/bash
 
 PROJECT_NAME = NLP-Bazaar
-PYTHON_VERSION = 3
+PYTHON_VERSION = 3.14
 PYTHON_INTERPRETER = python$(PYTHON_VERSION)
 
 PROJECT_DIR := $(dir $(realpath $(lastword $(MAKEFILE_LIST))))
@@ -57,14 +57,14 @@ clean:
 ## Lint using ruff (use `make format` to do formatting)
 .PHONY: lint
 lint:
-	ruff format --check
-	ruff check
+	uv run --python=$(PYTHON_VERSION) ruff format --check
+	uv run --python=$(PYTHON_VERSION) ruff check
 
 ## Format source code with ruff
 .PHONY: format
 format:
-	ruff check --fix
-	ruff format
+	uv run --python=$(PYTHON_VERSION) ruff check --fix
+	uv run --python=$(PYTHON_VERSION) ruff format
 
 
 
@@ -101,7 +101,7 @@ create_environment:
 .PHONY: eval
 eval:
 	for model in $(ZIPA_MODELS) ; do \
-		$(PYTHON_INTERPRETER) $(PROJECT_DIR)/phoneybench/modeling/predict.py $${model} ; \
+		uv run --python=$(PYTHON_VERSION) $(PROJECT_DIR)/phoneybench/modeling/predict.py $${model} ; \
 	done
 
 #################################################################################

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 from collections.abc import Iterable
+from enum import StrEnum, auto
 from functools import singledispatchmethod
 from itertools import batched
 from pathlib import Path
@@ -159,6 +160,17 @@ def load_ouiquiapi() -> pl.DataFrame:
 	return lf.collect().sample(n=10000, shuffle=True, seed=42)
 
 
+class EvalTarget(StrEnum):
+	"""Track what we measured when encountering a *list* of references"""
+
+	HEAD = ("head",)
+	BEST = ("best",)
+	WORST = ("worst",)
+	ALL = ("all",)  # i.e., keep the scores against *each* reference individually
+	SINGLE = ("single",)  # i.e., input was not a list ;).
+	UNKNOWN = (auto(),)
+
+
 class ASREval(NamedTuple):
 	reference: str
 	prediction: str
@@ -167,6 +179,7 @@ class ASREval(NamedTuple):
 	normalized_per: float
 	pfer: float
 	normalized_pfer: float
+	target: EvalTarget
 
 
 class InferenceContext:
@@ -220,7 +233,7 @@ class InferenceContext:
 		raise TypeError(f"Unsupported reference data type: {type(reference)}")
 
 	@compute_pfer.register
-	def _(self, reference: str, prediction: str) -> ASREval:
+	def _(self, reference: str, prediction: str) -> list[ASREval]:
 		# NOTE: This matches the ZIPA methodology
 		# NOTE: *NOT* a percentage value!
 		raw_pfer = self.panphon_dst.feature_edit_distance(
@@ -231,26 +244,46 @@ class InferenceContext:
 		# NOTE: These are *all* percentage values!
 		res = self.whipa_metrics.compute_all(pred=prediction, gold=reference)
 
-		return ASREval(
-			reference=res.get("gold"),
-			prediction=res.get("pred"),
-			raw_pfer=raw_pfer,
-			per=res.get("per"),
-			normalized_per=res.get("per_norm"),
-			pfer=res.get("pfer"),
-			normalized_pfer=res.get("pfer_norm"),
-		)
+		return [
+			ASREval(
+				reference=res.get("gold"),
+				prediction=res.get("pred"),
+				raw_pfer=raw_pfer,
+				per=res.get("per"),
+				normalized_per=res.get("per_norm"),
+				pfer=res.get("pfer"),
+				normalized_pfer=res.get("pfer_norm"),
+				target=EvalTarget.SINGLE,
+			)
+		]
 
 	# NOTE: zip'ing a pl.Series(list[str]) yields a pl.Series(str), *not* a list[str]!
 	@compute_pfer.register
-	def _(self, reference: pl.Series, prediction: str) -> ASREval:
+	def _(self, reference: pl.Series, prediction: str) -> list[ASREval]:
 		# Compute pfer for each potential reference against the same prediciton
 		# TODO: Also compare that approach vs. picking the first, as WikIPA did.
 		#       And also vs. keeping the results for every element in the list.
 		evals = [self.compute_pfer(ref, prediction) for ref in reference]
+		for e in evals:
+			e.target = EvalTarget.ALL
 
-		# Return the best (i.e., lowest pfer) ASREval tuple
-		return min(evals, key=lambda e: e.pfer)
+		# NOTE: When we encounter a list, deal with it a few different ways,
+		#       to compare how selecting a reference affects results...
+
+		# Pick the best (i.e., lowest normalized pfer) ASREval tuple
+		best_eval = min(evals, key=lambda e: e.normalized_pfer)
+		best_eval.target = EvalTarget.BEST
+		evals.append(best_eval)
+
+		# Pick the worst
+		worst_eval = max(evals, key=lambda e: e.normalized_pfer)
+		worst_eval.target = EvalTarget.WORST
+		evals.append(worst_eval)
+
+		# Pick the first reference (àla WikIPA)
+		head_eval = evals[0]
+		head_eval.target = EvalTarget.HEAD
+		evals.append(head_eval)
 
 	def eval_asr(self, audio_samples: list[torch.Tensor], references: Iterable[str | list[str]]) -> list[ASREval]:
 		# Doooo iiiiiit!
@@ -261,7 +294,7 @@ class InferenceContext:
 		results = []
 		for ref, pred in zip(references, transcriptions):
 			e = self.compute_pfer(ref, pred)
-			results.append(e)
+			results.extend(e)
 
 			logger.info(
 				f"[<green>{e.reference}</green>] vs. [<cyan>{e.prediction}</cyan>] (PFER: <red>{e.pfer:.2f}</red>%)"
