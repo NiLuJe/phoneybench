@@ -21,6 +21,7 @@ def recap_pfers() -> None:
 
 		df = pl.read_ndjson(report)
 
+		# TODO: group_by("target")?
 		mean_pfer = df.select("raw_pfer").mean().item()
 		mean_pferp = df.select("normalized_pfer").mean().item()
 
