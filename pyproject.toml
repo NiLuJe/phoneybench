@@ -13,7 +13,7 @@ readme = "README.md"
 classifiers = [
     "Programming Language :: Python :: 3",
 ]
-requires-python = ">=3.14"
+requires-python = "~=3.14.0"
 dependencies = [
     "accelerate",
     "awscli>=1.45.19",
@@ -38,6 +38,7 @@ dependencies = [
     "lhotse>=1.33.0",
     "librosa",
     "loguru>=0.7.3",
+    "meteorjson>=3.13.0",
     "ninja",
     "num2words",
     "numpy",  # NOTE: Might need to match the latest numba constraints in case dependency resoluton goes wonky...
@@ -47,7 +48,6 @@ dependencies = [
     "onnxruntime>=1.16.3",
     "onnxruntime-gpu>=1.25.1",
     "onnxsim",
-    "orjson>=3.11.8",
     "packaging",
     "panphon",
     "pillow",

@@ -9,7 +9,7 @@ from pathlib import Path
 import statistics
 from typing import Annotated, Literal, NamedTuple
 
-import orjson
+import meteorjson as orjson
 import panphon.distance
 import polars as pl
 import torch
