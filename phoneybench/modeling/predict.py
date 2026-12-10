@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import StrEnum, auto
 from functools import singledispatchmethod
 from itertools import batched
@@ -350,7 +350,7 @@ class InferenceContext:
 				# (Also makes it easier to consume as a dataframe).
 				batch_offset = batch_num * BATCH_SIZE
 				for i, e in enumerate(evals, start=batch_offset):
-					fd.write(orjson.dumps({"id": batch_ids[i - batch_offset], "index": i, "lang": lang, **e._asdict()}))
+					fd.write(orjson.dumps({"id": batch_ids[i - batch_offset], "index": i, "lang": lang, **asdict(e)}))
 					fd.write(b"\n")
 
 			mean_pfer = statistics.mean([e.pfer for e in evals])
