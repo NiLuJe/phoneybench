@@ -263,7 +263,7 @@ class InferenceContext:
 		# Compute pfer for each potential reference against the same prediciton
 		# TODO: Also compare that approach vs. picking the first, as WikIPA did.
 		#       And also vs. keeping the results for every element in the list.
-		evals = [self.compute_pfer(ref, prediction) for ref in reference]
+		evals = [self.compute_pfer(ref, prediction)[0] for ref in reference]
 		for e in evals:
 			e.target = EvalTarget.ALL
 
@@ -284,6 +284,8 @@ class InferenceContext:
 		head_eval = evals[0]
 		head_eval.target = EvalTarget.HEAD
 		evals.append(head_eval)
+
+		return evals
 
 	def eval_asr(self, audio_samples: list[torch.Tensor], references: Iterable[str | list[str]]) -> list[ASREval]:
 		# Doooo iiiiiit!
