@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from enum import StrEnum, auto
 from functools import singledispatchmethod
 from itertools import batched
 from pathlib import Path
 import statistics
-from typing import Annotated, Literal, NamedTuple
+from typing import Annotated, Literal
 
 import meteorjson as orjson
 import panphon.distance
@@ -171,7 +172,8 @@ class EvalTarget(StrEnum):
 	UNKNOWN = auto()
 
 
-class ASREval(NamedTuple):
+@dataclass
+class ASREval:
 	reference: str
 	prediction: str
 	raw_pfer: float
