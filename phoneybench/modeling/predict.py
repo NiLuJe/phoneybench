@@ -318,8 +318,11 @@ class InferenceContext:
 			# NOTE: Keep track of the batch id in a separate dataclass,
 			#       as looking this up after the fact gets muddied by the fact that we *may* now return multiple evals for a given input
 			#       (whenever said input is a list of *multiple* references).
+			#       This means that for a given EvalInfo, we may get *multiple* ASREval results (i.e., duplicate ids will appear in the results for these).
 			# NOTE: Right now, index is the index inside *this* batch. Our caller will correct this to account for the batch offset.
-			infos.append(EvalInfo(id=id, index=index))
+			infos.extend(
+				[EvalInfo(id=id, index=index)] * len(evals)
+			)  # We need as many copies of this as the amount of results compute_pfer returned.
 
 			for i, e in enumerate(evals, start=1):
 				if e.target is EvalTarget.SINGLE:
@@ -331,6 +334,8 @@ class InferenceContext:
 						f"{{<red>{e.target}</red> <blue>{i}</blue>/<blue>{len(evals)}</blue>}} [<green>{e.reference}</green>] vs. [<cyan>{e.prediction}</cyan>] (PFER: <red>{e.pfer:.2f}</red>%)"
 					)
 
+		# Make sure we properly injected one EvalInfo per ASREval we got...
+		assert len(results) == len(infos), "Count mismatch between ASREval & EvalInfo!"
 		return results, infos
 
 	def eval_corpus(self, df: pl.DataFrame, display_name: str, report_name: str) -> None:
