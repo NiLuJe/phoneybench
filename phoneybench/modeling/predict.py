@@ -188,6 +188,12 @@ class ASREval:
 		return ASREval(**{field.name: getattr(self, field.name) for field in fields(self)})
 
 
+@dataclass
+class EvalInfo:
+	id: str
+	index: int
+
+
 class InferenceContext:
 	def __init__(self, model_path: Path, bpe_model_path: Path, model_name: str) -> None:
 		self.model_path = model_path
@@ -271,14 +277,13 @@ class InferenceContext:
 			return self.compute_pfer(references[0], prediction)
 
 		# Compute pfer for each potential reference against the same prediciton
-		# TODO: Also compare that approach vs. picking the first, as WikIPA did.
-		#       And also vs. keeping the results for every element in the list.
 		evals = [self.compute_pfer(ref, prediction)[0] for ref in references]
 		for e in evals:
 			e.target = EvalTarget.ALL
 
 		# NOTE: When we encounter a list, deal with it a few different ways,
 		#       to compare how selecting a reference affects results...
+		#       In addition to keeping *every* reference individually:
 
 		# Pick the best (i.e., lowest normalized pfer) ASREval tuple
 		best_eval = min(evals, key=lambda e: e.normalized_pfer).copy()
@@ -297,16 +302,24 @@ class InferenceContext:
 
 		return evals
 
-	def eval_asr(self, audio_samples: list[torch.Tensor], references: Iterable[str | list[str]]) -> list[ASREval]:
-		# Doooo iiiiiit!
+	def eval_asr(
+		self, audio_samples: list[torch.Tensor], references: Iterable[str | list[str]], ids: Iterable[str]
+	) -> tuple[list[ASREval], list[EvalInfo]]:
+		# Process a single batch
 		transcriptions = self.inference(audio_samples)
 
 		# Print the comparison out for eyeballin' sake
 		logger.info("<green>reference</green> vs. <cyan>prediction</cyan>")
 		results = []
-		for ref, pred in zip(references, transcriptions):
+		infos = []
+		for index, (ref, pred, id) in enumerate(zip(references, transcriptions, ids)):
 			evals = self.compute_pfer(ref, pred)
 			results.extend(evals)
+			# NOTE: Keep track of the batch id in a separate dataclass,
+			#       as looking this up after the fact gets muddied by the fact that we *may* now return multiple evals for a given input
+			#       (whenever said input is a list of *multiple* references).
+			# NOTE: Right now, index is the index inside *this* batch. Our caller will correct this to account for the batch offset.
+			infos.append(EvalInfo(id=id, index=index))
 
 			for i, e in enumerate(evals, start=1):
 				if e.target is EvalTarget.SINGLE:
@@ -318,7 +331,7 @@ class InferenceContext:
 						f"{{<red>{e.target}</red> <blue>{i}</blue>/<blue>{len(evals)}</blue>}} [<green>{e.reference}</green>] vs. [<cyan>{e.prediction}</cyan>] (PFER: <red>{e.pfer:.2f}</red>%)"
 					)
 
-		return results
+		return results, infos
 
 	def eval_corpus(self, df: pl.DataFrame, display_name: str, report_name: str) -> None:
 		"""Eval on a given corpus that follows our schema: (id, lang, reference, audio)"""
@@ -352,14 +365,14 @@ class InferenceContext:
 				# The backend insists on lists ;'(
 				batch_samples = list(batch_samples)
 
-				evals = self.eval_asr(batch_samples, batch_references)
+				evals, infos = self.eval_asr(batch_samples, batch_references, batch_ids)
 
 				# Interleave the results to make human examination easier than just // lists
 				# (Also makes it easier to consume as a dataframe).
 				batch_offset = batch_num * BATCH_SIZE
-				for i, e in enumerate(evals, start=batch_offset):
-					# FIXME: More outputs than input, poking inot the tuple doe'sn't really work anymore...
-					fd.write(orjson.dumps({"id": batch_ids[i - batch_offset], "index": i, "lang": lang, **asdict(e)}))
+				for eval, info in zip(evals, infos):
+					info.index += batch_offset
+					fd.write(orjson.dumps({**asdict(info), "lang": lang, **asdict(eval)}))
 					fd.write(b"\n")
 
 			mean_pfer = statistics.mean([e.pfer for e in evals])
