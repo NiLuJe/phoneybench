@@ -376,6 +376,7 @@ class InferenceContext:
 				# (Also makes it easier to consume as a dataframe).
 				batch_offset = batch_num * BATCH_SIZE
 				for eval, info in zip(evals, infos):
+					# Fixup index given the current batch, as we want this index to match the row index in the source data!
 					info.index += batch_offset
 					fd.write(orjson.dumps({**asdict(info), "lang": lang, **asdict(eval)}))
 					fd.write(b"\n")
@@ -417,10 +418,10 @@ class InferenceContext:
 	def pipeline(self) -> None:
 		self.load_model()
 
-		# self.eval_va()
-		# self.eval_va_pr()
+		self.eval_va()
+		self.eval_va_pr()
 		self.eval_wikipa()
-		# self.eval_ouiquiapi()
+		self.eval_ouiquiapi()
 
 
 @app.command()
