@@ -50,7 +50,9 @@ def recap_pfers() -> None:
 		df = pl.read_ndjson(report)
 
 		df = (
-			df.group_by("lang")
+			# NOTE: Keep using the best eval in case of multiple references for this specific recap
+			df.filter(pl.col("target").is_in(["single", "best"]))
+			.group_by("lang")
 			.agg(pl.col("normalized_pfer").mean())
 			.with_columns(model=pl.lit(model), corpus=pl.lit(corpus))
 			.filter(pl.col("lang").is_in(["fra", "bre"]))
