@@ -9,7 +9,7 @@ from functools import singledispatchmethod
 from itertools import batched
 from pathlib import Path
 import statistics
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import meteorjson as orjson
 import panphon.distance
@@ -185,8 +185,10 @@ class ASREval:
 	target: EvalTarget
 
 
-@dataclass
+@dataclass(frozen=True)
 class EvalInfo:
+	"""Used to match an ASREval result to a given row in the source data"""
+
 	id: str
 	index: int
 
@@ -238,11 +240,11 @@ class InferenceContext:
 	# Deal with the fact that datasets may provide multiple references for a single utterance
 	# (c.f., NOTE about WikIPA in load_wikipa above...)
 	@singledispatchmethod
-	def compute_pfer(self, reference, prediction: str):
+	def compute_pfer(self, reference: Any, prediction: str, target: EvalTarget):
 		raise TypeError(f"Unsupported reference data type: {type(reference)}")
 
 	@compute_pfer.register
-	def _(self, reference: str, prediction: str) -> list[ASREval]:
+	def _(self, reference: str, prediction: str, target: EvalTarget = EvalTarget.SINGLE) -> list[ASREval]:
 		# NOTE: This matches the ZIPA methodology
 		# NOTE: *NOT* a percentage value!
 		raw_pfer = self.panphon_dst.feature_edit_distance(
@@ -262,21 +264,19 @@ class InferenceContext:
 				normalized_per=res.get("per_norm"),
 				pfer=res.get("pfer"),
 				normalized_pfer=res.get("pfer_norm"),
-				target=EvalTarget.SINGLE,
+				target=target,
 			)
 		]
 
 	# NOTE: zip'ing a pl.Series(list[str]) yields a pl.Series(str), *not* a list[str]!
 	@compute_pfer.register
-	def _(self, references: pl.Series, prediction: str) -> list[ASREval]:
+	def _(self, references: pl.Series, prediction: str, target: EvalTarget = EvalTarget.ALL) -> list[ASREval]:
 		# If this is a series of one, simply unpack that single element
 		if len(references) == 1:
 			return self.compute_pfer(references[0], prediction)
 
 		# Compute pfer for each potential reference against the same prediciton
-		evals = [self.compute_pfer(ref, prediction)[0] for ref in references]
-		for e in evals:
-			e.target = EvalTarget.ALL
+		evals = [self.compute_pfer(ref, prediction, EvalTarget.ALL)[0] for ref in references]
 
 		# NOTE: When we encounter a list, deal with it a few different ways,
 		#       to compare how selecting a reference affects results...
@@ -299,8 +299,12 @@ class InferenceContext:
 
 		return evals
 
-	def eval_asr(
-		self, audio_samples: list[torch.Tensor], references: Iterable[str | list[str]], ids: Iterable[str]
+	def eval_batch(
+		self,
+		audio_samples: list[torch.Tensor],
+		references: Iterable[str | list[str]],
+		ids: Iterable[str],
+		batch_offset: int,
 	) -> tuple[list[ASREval], list[EvalInfo]]:
 		# Process a single batch
 		transcriptions = self.inference(audio_samples)
@@ -309,17 +313,16 @@ class InferenceContext:
 		logger.info("<green>reference</green> vs. <cyan>prediction</cyan>")
 		results = []
 		infos = []
-		for index, (ref, pred, id) in enumerate(zip(references, transcriptions, ids)):
+		for index, (ref, pred, id) in enumerate(zip(references, transcriptions, ids), start=batch_offset):
 			evals = self.compute_pfer(ref, pred)
 			results.extend(evals)
-			# NOTE: Keep track of the batch id in a separate dataclass,
+			# NOTE: Keep track of the input id & row index in a separate dataclass,
 			#       as looking this up after the fact gets muddied by the fact that we *may* now return multiple evals for a given input
 			#       (whenever said input is a list of *multiple* references).
 			#       This means that for a given EvalInfo, we may get *multiple* ASREval results (i.e., duplicate ids will appear in the results for these).
-			# NOTE: Right now, index is the index inside *this* batch. Our caller will correct this to account for the batch offset.
 			infos.extend(
 				[EvalInfo(id=id, index=index)] * len(evals)
-			)  # We need as many copies of this as the amount of results compute_pfer returned.
+			)  # TL;DR: We need as many copies of this as the amount of results compute_pfer returned.
 
 			for i, e in enumerate(evals, start=1):
 				if e.target is EvalTarget.SINGLE:
@@ -361,22 +364,22 @@ class InferenceContext:
 			# NOTE: We batch a zip instead of zipping batches for clarity,
 			#       as the performance difference between the two approaches is likely insignificant here,
 			#       despite the extra unzip that occurs inside the loop.
-			for batch_num, batch in enumerate(batched(zip(audio_samples, references, ids), BATCH_SIZE)):
+			for batch_num, batch in enumerate(batched(zip(audio_samples, references, ids), BATCH_SIZE, strict=False)):
 				# Unzip back into separate tuples
 				batch_samples, batch_references, batch_ids = zip(*batch)
 				# The backend insists on lists ;'(
 				batch_samples = list(batch_samples)
 
-				evals, infos = self.eval_asr(batch_samples, batch_references, batch_ids)
+				# Account for the current batch number when computing the source row index
+				batch_offset = batch_num * BATCH_SIZE
+				evals, infos = self.eval_batch(batch_samples, batch_references, batch_ids, batch_offset)
 
 				# Interleave the results to make human examination easier than just // lists
 				# (Also makes it easier to consume as a dataframe).
-				batch_offset = batch_num * BATCH_SIZE
 				for eval, info in zip(evals, infos):
-					# Fixup index given the current batch, as we want this index to match the row index in the source data!
-					info.index += batch_offset
-					fd.write(orjson.dumps({**asdict(info), "lang": lang, **asdict(eval)}))
-					fd.write(b"\n")
+					fd.write(
+						orjson.dumps({**asdict(info), "lang": lang, **asdict(eval)}, option=orjson.OPT_APPEND_NEWLINE)
+					)
 
 			mean_pfer = statistics.mean([e.pfer for e in evals])
 			logger.info(f"Mean PFER: <green>{mean_pfer:.2f}</green>%")
