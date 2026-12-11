@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, fields
+from copy import copy
+from dataclasses import asdict, dataclass
 from enum import StrEnum, auto
 from functools import singledispatchmethod
 from itertools import batched
@@ -183,10 +184,6 @@ class ASREval:
 	normalized_pfer: float
 	target: EvalTarget
 
-	def copy(self) -> ASREval:
-		"""Return a shallow copy of self"""
-		return ASREval(**{field.name: getattr(self, field.name) for field in fields(self)})
-
 
 @dataclass
 class EvalInfo:
@@ -286,17 +283,17 @@ class InferenceContext:
 		#       In addition to keeping *every* reference individually:
 
 		# Pick the best (i.e., lowest normalized pfer) ASREval tuple
-		best_eval = min(evals, key=lambda e: e.normalized_pfer).copy()
+		best_eval = copy(min(evals, key=lambda e: e.normalized_pfer))
 		best_eval.target = EvalTarget.BEST
 		evals.append(best_eval)
 
 		# Pick the worst
-		worst_eval = max(evals, key=lambda e: e.normalized_pfer).copy()
+		worst_eval = copy(max(evals, key=lambda e: e.normalized_pfer))
 		worst_eval.target = EvalTarget.WORST
 		evals.append(worst_eval)
 
 		# Pick the first reference (àla WikIPA)
-		head_eval = evals[0].copy()
+		head_eval = copy(evals[0])
 		head_eval.target = EvalTarget.HEAD
 		evals.append(head_eval)
 
