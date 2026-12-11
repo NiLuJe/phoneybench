@@ -7,7 +7,7 @@ import typer
 from phoneybench.config import REPORTS_DIR, logger
 from phoneybench.utils import print_df
 
-app = typer.Typer()
+app = typer.Typer(pretty_exceptions_show_locals=True)
 
 
 def recap_pfers() -> None:
@@ -21,19 +21,20 @@ def recap_pfers() -> None:
 
 		df = pl.read_ndjson(report)
 
-		# TODO: group_by("target")?
-		mean_pfer = df.select("raw_pfer").mean().item()
-		mean_pferp = df.select("normalized_pfer").mean().item()
+		for target, data in df.group_by("target"):
+			mean_pfer = data.select("raw_pfer").mean().item()
+			mean_pferp = data.select("normalized_pfer").mean().item()
 
-		# NOTE: The ZIPA paper rounds to 2 decimals, do the same
-		results.append(
-			{
-				"corpus": corpus,
-				"model": model,
-				"pfer": round(mean_pfer, 2),
-				"pfer%": f"{mean_pferp:>5.2f}%",
-			}
-		)
+			# NOTE: The ZIPA paper rounds to 2 decimals, do the same
+			results.append(
+				{
+					"corpus": corpus,
+					"model": model,
+					"eval_target": target[0],
+					"pfer": round(mean_pfer, 2),
+					"pfer%": f"{mean_pferp:>5.2f}%",
+				}
+			)
 
 	df = pl.DataFrame(results)
 	print_df(df)

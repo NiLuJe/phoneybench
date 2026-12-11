@@ -13,7 +13,7 @@ import typer
 
 from phoneybench.config import VOXANGELES_PRISM, VOXANGELES_PRISM_LOCAL, WIKIPA_DS_HF, WIKIPA_LOCAL, logger
 
-app = typer.Typer()
+app = typer.Typer(pretty_exceptions_show_locals=True)
 
 
 # VoxAngeles PRiSM
