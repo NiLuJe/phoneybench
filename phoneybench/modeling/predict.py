@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from enum import StrEnum, auto
 from functools import singledispatchmethod
 from itertools import batched
@@ -39,7 +39,7 @@ from phoneybench.config import (
 # NOTE: Sensible batch size for 24GB GPUs
 BATCH_SIZE: int = 64
 
-app = typer.Typer()
+app = typer.Typer(pretty_exceptions_show_locals=True)
 
 
 def load_voxangeles() -> pl.DataFrame:
@@ -183,6 +183,10 @@ class ASREval:
 	normalized_pfer: float
 	target: EvalTarget
 
+	def copy(self) -> ASREval:
+		"""Return a shallow copy of self"""
+		return ASREval(**{field.name: getattr(self, field.name) for field in fields(self)})
+
 
 class InferenceContext:
 	def __init__(self, model_path: Path, bpe_model_path: Path, model_name: str) -> None:
@@ -261,11 +265,15 @@ class InferenceContext:
 
 	# NOTE: zip'ing a pl.Series(list[str]) yields a pl.Series(str), *not* a list[str]!
 	@compute_pfer.register
-	def _(self, reference: pl.Series, prediction: str) -> list[ASREval]:
+	def _(self, references: pl.Series, prediction: str) -> list[ASREval]:
+		# If this is a series of one, simply unpack that single element
+		if len(references) == 1:
+			return self.compute_pfer(references[0], prediction)
+
 		# Compute pfer for each potential reference against the same prediciton
 		# TODO: Also compare that approach vs. picking the first, as WikIPA did.
 		#       And also vs. keeping the results for every element in the list.
-		evals = [self.compute_pfer(ref, prediction)[0] for ref in reference]
+		evals = [self.compute_pfer(ref, prediction)[0] for ref in references]
 		for e in evals:
 			e.target = EvalTarget.ALL
 
@@ -273,17 +281,17 @@ class InferenceContext:
 		#       to compare how selecting a reference affects results...
 
 		# Pick the best (i.e., lowest normalized pfer) ASREval tuple
-		best_eval = min(evals, key=lambda e: e.normalized_pfer)
+		best_eval = min(evals, key=lambda e: e.normalized_pfer).copy()
 		best_eval.target = EvalTarget.BEST
 		evals.append(best_eval)
 
 		# Pick the worst
-		worst_eval = max(evals, key=lambda e: e.normalized_pfer)
+		worst_eval = max(evals, key=lambda e: e.normalized_pfer).copy()
 		worst_eval.target = EvalTarget.WORST
 		evals.append(worst_eval)
 
 		# Pick the first reference (àla WikIPA)
-		head_eval = evals[0]
+		head_eval = evals[0].copy()
 		head_eval.target = EvalTarget.HEAD
 		evals.append(head_eval)
 
@@ -300,7 +308,7 @@ class InferenceContext:
 			evals = self.compute_pfer(ref, pred)
 			results.extend(evals)
 
-			for i, e in enumerate(evals):
+			for i, e in enumerate(evals, start=1):
 				if e.target is EvalTarget.SINGLE:
 					logger.info(
 						f"{{<red>{e.target}</red>}} [<green>{e.reference}</green>] vs. [<cyan>{e.prediction}</cyan>] (PFER: <red>{e.pfer:.2f}</red>%)"
@@ -337,9 +345,9 @@ class InferenceContext:
 			# Transcribe & eval that in batches
 			# NOTE: We batch a zip instead of zipping batches for clarity,
 			#       as the performance difference between the two approaches is likely insignificant here,
-			#       despite the extra unzip that incurs inside the loop.
+			#       despite the extra unzip that occurs inside the loop.
 			for batch_num, batch in enumerate(batched(zip(audio_samples, references, ids), BATCH_SIZE)):
-				# Unzip back into two separate tuples
+				# Unzip back into separate tuples
 				batch_samples, batch_references, batch_ids = zip(*batch)
 				# The backend insists on lists ;'(
 				batch_samples = list(batch_samples)
@@ -350,6 +358,7 @@ class InferenceContext:
 				# (Also makes it easier to consume as a dataframe).
 				batch_offset = batch_num * BATCH_SIZE
 				for i, e in enumerate(evals, start=batch_offset):
+					# FIXME: More outputs than input, poking inot the tuple doe'sn't really work anymore...
 					fd.write(orjson.dumps({"id": batch_ids[i - batch_offset], "index": i, "lang": lang, **asdict(e)}))
 					fd.write(b"\n")
 
@@ -390,10 +399,10 @@ class InferenceContext:
 	def pipeline(self) -> None:
 		self.load_model()
 
-		self.eval_va()
-		self.eval_va_pr()
+		# self.eval_va()
+		# self.eval_va_pr()
 		self.eval_wikipa()
-		self.eval_ouiquiapi()
+		# self.eval_ouiquiapi()
 
 
 @app.command()
