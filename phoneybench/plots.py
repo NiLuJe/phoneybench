@@ -60,7 +60,6 @@ def recap_pfers() -> None:
 			.filter(pl.col("lang").is_in(["fra", "bre"]))
 		)
 
-		# NOTE: The ZIPA paper rounds to 2 decimals, do the same
 		results.append(df)
 
 	df = pl.concat(results)
