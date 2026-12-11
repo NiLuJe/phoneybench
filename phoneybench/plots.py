@@ -55,6 +55,8 @@ def recap_pfers() -> None:
 			.group_by("lang")
 			.agg(pl.col("normalized_pfer").mean())
 			.with_columns(model=pl.lit(model), corpus=pl.lit(corpus))
+			.with_columns(pl.format("{:>5.2f}%", "normalized_pfer").alias("pfer%"))
+			.drop("normalized_pfer")
 			.filter(pl.col("lang").is_in(["fra", "bre"]))
 		)
 
